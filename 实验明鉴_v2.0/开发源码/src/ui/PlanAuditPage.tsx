@@ -1,0 +1,520 @@
+import { useEffect, useState } from "react";
+import {
+  EMPTY_FACTS,
+  AUDIT_EXAMPLE,
+  auditPlan,
+  prefillPlan,
+  alternatives,
+  confirmedSummary,
+  type AuditFacts,
+  type AuditIssue,
+  type Answer,
+} from "../domain/plan-audit";
+import { exportReport } from "../domain/export-report";
+import { Icon } from "./Icon";
+const LABEL = {
+  pass: "声明已核对",
+  risk: "风险提示",
+  defect: "设计矛盾",
+  unknown: "待确认",
+};
+type AuditState = {
+  text: string;
+  facts: AuditFacts;
+  stage: number;
+  report: AuditIssue[];
+  previous: AuditIssue[];
+};
+const EMPTY: AuditState = {
+  text: "",
+  facts: EMPTY_FACTS,
+  stage: 0,
+  report: [],
+  previous: [],
+};
+const levels = [
+  ["unknown", "待确认"],
+  ["mrna", "mRNA / 转录表达"],
+  ["protein", "蛋白表达"],
+  ["phospho", "蛋白磷酸化"],
+  ["phenotype", "细胞 / 动物表型"],
+  ["metastasis", "迁移 / 转移读出"],
+];
+export function PlanAuditPage() {
+  const [state, setState] = useState<AuditState>(() => {
+      try {
+        const x = JSON.parse(
+          localStorage.getItem("labclarity-audit-v1") || "null",
+        );
+        return x &&
+          typeof x.text === "string" &&
+          x.facts &&
+          Array.isArray(x.report)
+          ? { ...EMPTY, ...x, facts: { ...EMPTY_FACTS, ...x.facts } }
+          : EMPTY;
+      } catch {
+        return EMPTY;
+      }
+    }),
+    [message, setMessage] = useState(""), [focusField,setFocusField]=useState("");
+  useEffect(() => {
+    try {
+      localStorage.setItem("labclarity-audit-v1", JSON.stringify(state));
+    } catch {}
+  }, [state]);
+  useEffect(() => {
+    document.getElementById("audit-heading")?.focus({ preventScroll: true });
+    window.scrollTo(0, 0);
+  }, [state.stage]);
+  useEffect(()=>{if(state.stage===1&&focusField){const el=document.getElementById("audit-field-"+focusField);el?.scrollIntoView({block:"center"});el?.focus({preventScroll:true});setFocusField("")}},[state.stage,focusField]);
+  const patch = (v: Partial<AuditState>) => setState((p) => ({ ...p, ...v }));
+  const fact = <K extends keyof AuditFacts>(key: K, value: AuditFacts[K]) =>
+    patch({ facts: { ...state.facts, [key]: value } });
+  const defects = state.report.filter((x) => x.status === "defect"),
+    unknowns = state.report.filter((x) => x.status === "unknown"),
+    risks = state.report.filter((x) => x.status === "risk");
+  const changed = state.previous.filter(
+    (p) =>
+      p.status !== "pass" &&
+      state.report.find((x) => x.id === p.id)?.status === "pass",
+  );
+  const paths = alternatives(state.facts);
+  const reportText = `实验明鉴 生物实验方案自检报告\n${new Date().toLocaleString("zh-CN", { timeZone: "Asia/Shanghai" })}\n原始方案：${state.text}\n核对后设计摘要：${confirmedSummary(state.facts)}\n设计矛盾 ${defects.length} 项；风险 ${risks.length} 项；待确认 ${unknowns.length} 项\n${state.report.map((r) => `${r.id} ${r.name} [${LABEL[r.status]}]\n定位：${r.location}\n${r.finding}\n建议：${r.suggestion}`).join("\n\n")}\n\n${paths.map((p) => p.title + "\n" + p.text).join("\n\n")}\n结论：本工具基于用户确认的信息执行有限规则检查，不验证科研结论、不计算统计功效。`;
+  async function copy(text: string) {
+    try {
+      await navigator.clipboard.writeText(text);
+      setMessage("已复制");
+    } catch {
+      setMessage("浏览器限制复制，请手动选中文本或导出报告");
+    }
+  }
+  function run() {
+    const report = auditPlan(state.facts);
+    patch({ stage: 2, previous: state.report, report });
+    setMessage("自检已更新；报告依据本次确认信息生成");
+  }
+  const yn = (
+    key: "control" | "timing" | "genetic" | "efficiency" | "random" | "blind",
+    title: string,
+    hint: string,
+  ) => (
+    <label>
+      {title}
+      <select
+        id={"audit-field-"+key}
+        value={state.facts[key]}
+        onChange={(e) => fact(key, e.target.value as Answer)}
+      >
+        <option value="unknown">待确认 / 未说明</option>
+        <option value="yes">是，已明确</option>
+        <option value="no">否，明确没有</option>
+      </select>
+      <small>{hint}</small>
+    </label>
+  );
+  const quantity = (
+    key: "groups" | "total" | "perGroup" | "repeats",
+    title: string,
+  ) => (
+    <label>
+      {title}
+      <input
+        id={"audit-field-"+key}
+        value={state.facts[key]}
+        inputMode="numeric"
+        pattern="[1-9][0-9]*"
+        maxLength={6}
+        placeholder="未明确可留空"
+        onChange={(e) => fact(key, e.target.value)}
+      />
+    </label>
+  );
+  return (
+    <div className="audit-page">
+      <header className="page-heading">
+        <div>
+          <p className="eyebrow">LABCLARITY · WET LAB DESIGN CHECK</p>
+          <h1 id="audit-heading" tabIndex={-1}>
+            生物实验方案自检
+          </h1>
+          <p>先核对方案信息，再定位设计矛盾与缺口，把修改带回下一轮检查。</p>
+        </div>
+        <span className="badge direct">本地规则检查 · 无需联网</span>
+      </header>
+      <nav className="stepper" aria-label="方案自检步骤">
+        {["输入实验方案", "核对关键信息", "问题与改进方向"].map((s, i) => (
+          <button
+            key={s}
+            className={i === state.stage ? "current" : ""}
+            disabled={i > state.stage}
+            onClick={() => patch({ stage: i })}
+            aria-current={i === state.stage ? "step" : undefined}
+          >
+            <span>{i + 1}</span>
+            {s}
+          </button>
+        ))}
+      </nav>
+      {state.stage === 0 && (
+        <section className="panel">
+          <h2>从一份实际方案开始</h2>
+          <p className="subtext">
+            支持自由文本。先对少量明确表述做规则预填，复杂内容由你在下一步确认；没有调用大模型。
+          </p>
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              patch({ facts: prefillPlan(state.text), stage: 1 });
+              setMessage("预填完成，请逐项核对；未识别内容保持待确认");
+            }}
+          >
+            <label htmlFor="audit-text">实验方案原文（必填）</label>
+            <textarea
+              id="audit-text"
+              required
+              minLength={10}
+              maxLength={12000}
+              value={state.text}
+              onChange={(e) => patch({ text: e.target.value })}
+              rows={9}
+              placeholder="粘贴实验分组、样本数量、干预、检测步骤和拟得结论。至少 10 个字。"
+            />
+            <div className="input-meta">
+              <span>仅保存在当前浏览器</span>
+              <span>{state.text.length} / 12000</span>
+            </div>
+            <div className="bottom-actions">
+              <button
+                type="button"
+                className="button white"
+                onClick={() => {
+                  patch({ text: AUDIT_EXAMPLE });
+                  setMessage("已填入五只小鼠示例，可修改后继续");
+                }}
+              >
+                填入“五只小鼠”问题示例
+              </button>
+              <button className="button primary" type="submit">
+                提取并核对信息
+              </button>
+            </div>
+          </form>
+          <div className="notice">
+            <Icon name="help" size={18} />
+            只检查已确认的信息。没有足够统计依据时，输出“待确认”，不直接判定动物数够不够。
+          </div>
+        </section>
+      )}
+      {state.stage === 1 && (
+        <form
+          onSubmit={(e) => {
+            e.preventDefault();
+            run();
+          }}
+        >
+          <section className="panel">
+            <h2>先确认工具读到了什么</h2>
+            <p className="subtext">
+              下列字段会直接决定判定。原文未明确、未被识别或不确定的信息请保持“待确认”。
+            </p>
+            <details className="audit-original">
+              <summary>查看原始方案</summary>
+              <p>{state.text}</p>
+            </details>
+            <fieldset>
+              <legend>实验体系与样本分配</legend>
+              <div className="audit-fields">
+                <label>
+                  实验体系
+                  <select
+                    value={state.facts.scope}
+                    onChange={(e) =>
+                      fact("scope", e.target.value as AuditFacts["scope"])
+                    }
+                  >
+                    <option value="other">待确认 / 其他</option>
+                    <option value="animal">动物实验</option>
+                    <option value="cell">细胞实验</option>
+                  </select>
+                </label>
+                {quantity("groups", "分组数量")}
+                {quantity("total", "动物总数（只，仅动物实验）")}
+                {quantity("perGroup", "每组动物数（只，等额分组）")}
+                <label>
+                  独立实验单位
+                  <input
+                    id="audit-field-unit" value={state.facts.unit}
+                    maxLength={120}
+                    onChange={(e) => fact("unit", e.target.value)}
+                    placeholder="例如：单只动物、笼、独立细胞培养批次"
+                  />
+                </label>
+                {quantity("repeats", "独立生物学重复次数")}
+                <label>
+                  主要终点
+                  <input
+                    value={state.facts.primary}
+                    maxLength={150}
+                    onChange={(e) => fact("primary", e.target.value)}
+                    placeholder="例如：预定时间点的瘤体积"
+                  />
+                </label>
+              </div>
+              <label className="audit-wide">
+                样本量决定依据
+                <textarea
+                  rows={3}
+                  maxLength={2500}
+                  id="audit-field-basis" value={state.facts.basis}
+                  onChange={(e) => fact("basis", e.target.value)}
+                  placeholder="说明功效分析、预实验或其他决定依据及理由。输入了文字也不等于参数已被核验。"
+                />
+              </label>
+            </fieldset>
+            <fieldset>
+              <legend>对照、时序与干预有效性</legend>
+              <div className="audit-fields">
+                {yn(
+                  "control",
+                  "是否明确设置适用对照？",
+                  "对照的具体类型应匹配研究问题。",
+                )}
+                {yn(
+                  "timing",
+                  "支持结论的终点检测是否在干预后？",
+                  "基线测量不等同于干预后的终点读出。",
+                )}
+                {yn(
+                  "genetic",
+                  "是否涉及基因敲除或敲低？",
+                  "选择否时，不执行基因效率检查。",
+                )}
+                {yn(
+                  "efficiency",
+                  "是否包含敲除或敲低效率验证？",
+                  "不要把“计划敲除”直接当作已经验证有效。",
+                )}
+                {yn(
+                  "random",
+                  "是否明确采用随机分组？",
+                  "如不适用，需在原方案中说明理由。",
+                )}
+                {yn(
+                  "blind",
+                  "是否明确安排盲法？",
+                  "可包含检测、结局评估和统计分析阶段。",
+                )}
+              </div>
+            </fieldset>
+            <fieldset>
+              <legend>实际测量与拟得结论</legend>
+              <div className="audit-fields">
+                {(["readout", "claim"] as const).map((k, i) => (
+                  <label key={k}>
+                    {i ? "拟声称的结论层级" : "当前直接检测的最高相关层级"}
+                    <select
+                      id={"audit-field-"+k} value={state.facts[k]}
+                      onChange={(e) =>
+                        fact(k, e.target.value as AuditFacts[typeof k])
+                      }
+                    >
+                      {levels.map(([v, t]) => (
+                        <option key={v} value={v}>
+                          {t}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                ))}
+              </div>
+              <p className="subtext">
+                这里仅检查层级是否明显错位，不判断测量质量、通路特异性或因果关系已被证明。
+              </p>
+            </fieldset>
+            <div className="bottom-actions">
+              <button
+                type="button"
+                className="button white"
+                onClick={() => patch({ stage: 0 })}
+              >
+                返回原文
+              </button>
+              <button className="button primary" type="submit">
+                确认信息，执行自检
+              </button>
+            </div>
+          </section>
+        </form>
+      )}
+      {state.stage === 2 && (
+        <>
+          <section
+            className={
+              "result-banner " + (defects.length ? "danger" : "caution")
+            }
+          >
+            <Icon name={defects.length ? "warning" : "search"} size={32} />
+            <div>
+              <h2>
+                {defects.length
+                  ? "发现阻断当前设计解释的问题"
+                  : unknowns.length
+                    ? "仍有关键设计信息待确认"
+                    : "完成有限规则自检，仍需科研复核"}
+              </h2>
+              <p>
+                {defects.length} 项设计矛盾 · {risks.length} 项风险提示 ·{" "}
+                {unknowns.length} 项待确认
+              </p>
+            </div>
+          </section>
+          {state.previous.length > 0 && (
+            <div className="notice">
+              相对上次，{changed.length}{" "}
+              项已从问题或待确认变为“声明已核对”。判定变化来自本次表单修改，不代表实际实验已完成。
+            </div>
+          )}
+          <section className="panel audit-summary">
+            <h2>本次核对后的设计摘要</h2>
+            <p className="subtext">
+              修改会反映在此草稿中。请将核对后的内容落实到正式方案，再开展实验。
+            </p>
+            <pre>{confirmedSummary(state.facts)}</pre>
+            <button
+              className="text-button"
+              onClick={() => copy(confirmedSummary(state.facts))}
+            >
+              复制修订草稿
+            </button>
+          </section>
+          <div className="section-title">
+            <h2>逐项定位与修改建议</h2>
+            <div className="toolbar">
+              <button className="button white" onClick={() => copy(reportText)}>
+                复制报告
+              </button>
+              <button
+                className="button primary"
+                onClick={async () => {
+                  try {
+                    await exportReport("实验明鉴方案自检报告", reportText);
+                    setMessage("Word 报告已导出");
+                  } catch {
+                    setMessage("导出失败，请复制报告");
+                  }
+                }}
+              >
+                <Icon name="download" size={17} />
+                导出 Word
+              </button>
+            </div>
+          </div>
+          <div className="audit-results">
+            {state.report.map((r) => (
+              <article key={r.id} className={"panel audit-result " + r.status}>
+                <div className="audit-result-head">
+                  <h3>
+                    {r.id} · {r.name}
+                  </h3>
+                  <span
+                    className={
+                      "badge " +
+                      (r.status === "pass"
+                        ? "direct"
+                        : r.status === "defect"
+                          ? "missing"
+                          : "indirect")
+                    }
+                  >
+                    {LABEL[r.status]}
+                  </span>
+                </div>
+                <p>{r.finding}</p>
+                <small>定位：{r.location}（按本次确认信息）</small>
+                {r.status !== "pass" && (
+                  <>
+                    <div className="suggestion">
+                      <b>建议补充</b>
+                      <p>{r.suggestion}</p>
+                    </div>
+                    <button
+                      className="text-button"
+                      aria-label={"回到信息核对："+r.name}
+                      onClick={() => {
+                        patch({ stage: 1 });
+                        setFocusField(({C1:"control",C2:"total",C3:"basis",C4:"unit",C5:"timing",C6:"efficiency",C7:"claim",C8:"random"} as Record<string,string>)[r.id]);
+                        setMessage("已定位到对应字段，修改后请再次自检");
+                      }}
+                    >
+                      回到信息核对
+                    </button>
+                  </>
+                )}
+              </article>
+            ))}
+          </div>
+          <div className="section-title">
+            <h2>三条可考虑的改进方向</h2>
+            <span>供研究者取舍，不自动修改原方案</span>
+          </div>
+          <div className="audit-paths">
+            {paths.map((p) => (
+              <article className="panel" key={p.title}>
+                <h3>{p.title}</h3>
+                <p>{p.text}</p>
+                <button className="text-button" onClick={() => copy(p.text)}>
+                  <Icon name="copy" size={15} />
+                  复制方向
+                </button>
+              </article>
+            ))}
+          </div>
+          <div className="notice">
+            <Icon name="help" size={18} />
+            本工具是设计自检辅助，不替代统计功效分析、伦理审查或领域专家评估。待确认项不能视为通过。
+          </div>
+          <div className="bottom-actions">
+            <button
+              className="button white"
+              onClick={() => patch({ stage: 1 })}
+            >
+              修改信息并复检
+            </button>
+            <button
+              className="button primary"
+              onClick={() => {
+                patch({ stage: 0 });
+                setMessage("原文与上一轮报告已保留，可编辑后重新检查");
+              }}
+            >
+              编辑原始方案
+            </button>
+          </div>
+        </>
+      )}
+      <section className="audit-sources">
+        <h2>检查依据与适用边界</h2>
+        <p>
+          动物实验的样本分组、实验单位、样本量决定依据与偏倚控制参考以下指南。具体检查规则是本工具的有限实现，不代表机构认证。
+        </p>
+        <a
+          href="https://arriveguidelines.org/arrive-guidelines"
+          target="_blank"
+          rel="noreferrer"
+        >
+          ARRIVE 2.0 研究报告指南
+        </a>
+        <a
+          href="https://eda.nc3rs.org.uk/experimental-design-group"
+          target="_blank"
+          rel="noreferrer"
+        >
+          NC3Rs EDA 分组与样本量说明
+        </a>
+      </section>
+      <div className="audit-message" role="status">
+        {message}
+      </div>
+    </div>
+  );
+}
