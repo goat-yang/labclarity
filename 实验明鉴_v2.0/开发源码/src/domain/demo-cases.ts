@@ -276,30 +276,37 @@ export function repairDraft(item: ReasonCase) {
   ].join("\n");
 }
 
+function cleanNode(part: string) {
+  let text = part.trim();
+  let previous = "";
+  while (text && text !== previous) {
+    previous = text;
+    text = text
+      .replace(/^(从而|进而|导致|最终|通过|经由|借助|使用|利用)/, "")
+      .replace(/^(用|将|把|使)/, "")
+      .replace(/^[，,、\s]+|[，,。！!？?\s]+$/g, "")
+      .trim();
+  }
+  return text;
+}
+
 export function draftReason(text: string): ReasonCase | null {
-  const cleaned = text.trim();
+  const cleaned = text.trim().replace(/\s+/g, "");
   if (cleaned.length < 8) return null;
   let nodes: string[] = [];
-  const byThrough = cleaned.split(/通过|经由/);
-  if (byThrough.length === 2) {
-    const tail = byThrough[1].split(/从而|进而|导致/);
-    if (tail.length >= 2) nodes = [byThrough[0], tail[0], tail.slice(1).join("")];
+  const linked = cleaned.match(/^(.+?)(?:通过|经由|借助)(.+?)(?:从而|进而|导致|最终)(.+)$/);
+  if (linked) nodes = [linked[1], linked[2], linked[3]];
+  if (nodes.length < 2) {
+    const outcome = cleaned.split(/从而|进而|导致|最终/).filter(Boolean);
+    if (outcome.length >= 2) nodes = [...outcome[0].split(/会/).filter(Boolean), ...outcome.slice(1)];
   }
   if (nodes.length < 2) {
-    nodes = cleaned
-      .split(/[，,；;。]/)
-      .map((part) => part.trim())
-      .filter((part) => part.length >= 2)
-      .slice(0, 4);
+    nodes = cleaned.split(/[，,；;。]/).filter((part) => part.trim().length >= 2);
   }
   nodes = nodes
-    .map((part) =>
-      part
-        .replace(/^(用|将|把)/, "")
-        .replace(/^[，,\s]+|[，,。！!？?\s]+$/g, "")
-        .trim(),
-    )
-    .filter((part) => part.length >= 2 && part.length <= 40);
+    .map(cleanNode)
+    .filter((part) => part.length >= 2 && part.length <= 40)
+    .slice(0, 4);
   if (nodes.length < 2) return null;
   return build({
     id: "custom",

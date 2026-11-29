@@ -46,4 +46,16 @@ describe("假设剧本按论文计算边的状态", () => {
     expect(next.edges[0][0].summary).toContain("使用者指定");
     expect(assignPaper(REASON_CASES[0], 0, paper, "direct")).toBe(REASON_CASES[0]);
   });
+
+  it("没有逗号、或只有会和从而时，仍拆成缺失的链", () => {
+    expect(draftReason("敲低STAT3通过降低PD-L1从而恢复T细胞杀伤")?.nodes).toEqual([
+      "敲低STAT3",
+      "降低PD-L1",
+      "恢复T细胞杀伤",
+    ]);
+    const viaHui = draftReason("抑制某通路会减少下游磷酸化，从而使细胞停止增殖。");
+    expect(viaHui?.nodes).toEqual(["抑制某通路", "减少下游磷酸化", "细胞停止增殖"]);
+    expect(viaHui?.states.every((state) => state === "missing")).toBe(true);
+    expect(draftReason("肿瘤会缩小")).toBeNull();
+  });
 });
