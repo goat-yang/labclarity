@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { REASON_CASES, STATE_LABEL } from "../domain/demo-cases";
+import { REASON_CASES, STATE_LABEL, caseTone } from "../domain/demo-cases";
 import { LAB_SCRIPTS } from "../domain/lab-scripts";
 import { reviewLab } from "../domain/lab-engine";
 import { Icon } from "./Icon";
@@ -129,7 +129,11 @@ export function OverviewPage({
   const reviews = LAB_SCRIPTS.map(reviewLab),
     colors = { direct: "#5bd7ad", indirect: "#edbd64", missing: "#f18398" };
   const totals = { direct: 0, indirect: 0, missing: 0 };
-  REASON_CASES.forEach((c) => c.states.forEach((s) => totals[s]++));
+  REASON_CASES.forEach((item) => {
+    item.states.forEach((s) => totals[s]++);
+    if (item.directState) totals[item.directState]++;
+  });
+  const relationCount = totals.direct + totals.indirect + totals.missing;
   return (
     <div className="overview">
       <header className="overview-heading">
@@ -146,7 +150,7 @@ export function OverviewPage({
       <div className="overview-stats">
         {[
           ["双引擎协同", "2", "假设推演 / 方案校验", "network"],
-          ["预设演示案例", "6", "覆盖完整、断链与风险", "flask"],
+          ["预设演示案例", "7", "四则假设 · 三则方案", "flask"],
           ["实验设计规则", "6", "从对照到可重复性", "shield"],
           ["已完成研究", String(recordCount), "当前浏览器真实记录", "clock"],
         ].map(([label, value, note, icon]) => (
@@ -172,7 +176,7 @@ export function OverviewPage({
                 key={x.id}
                 onClick={() => {
                   setCaseId(x.id);
-                  setEdge(2);
+                  setEdge(x.directState === "missing" ? -1 : Math.min(2, x.states.length - 1));
                 }}
                 aria-pressed={c.id === x.id}
               >
@@ -191,16 +195,16 @@ export function OverviewPage({
           <section className="screen-panel">
             <ScreenTitle
               title="证据状态构成"
-              sub="三个假设案例，共九段预设关系"
+              sub={`四则假设，共 ${relationCount} 段关系`}
             />
             <div className="donut-section">
               <div
                 className="evidence-donut"
                 role="img"
-                aria-label="预设关系：直接支持六段、间接支持两段、证据缺失一段"
+                aria-label={`预设关系：直接支持${totals.direct}段、间接支持${totals.indirect}段、证据缺失${totals.missing}段`}
               >
                 <div>
-                  <strong>9</strong>
+                  <strong>{relationCount}</strong>
                   <span>段关系</span>
                 </div>
               </div>
@@ -224,16 +228,7 @@ export function OverviewPage({
             <span>
               剧本 {c.id} / {c.title}
             </span>
-            <b
-              style={{
-                color:
-                  c.id === "A"
-                    ? colors.direct
-                    : c.id === "B"
-                      ? colors.missing
-                      : colors.indirect,
-              }}
-            >
+            <b style={{ color: colors[caseTone(c.tag) as keyof typeof colors] }}>
               {c.tag}
             </b>
           </div>
@@ -246,7 +241,7 @@ export function OverviewPage({
             </div>
             <div>
               <h2>{c.conclusion}</h2>
-              <p>剧本完整度为预设展示值，不代表科研置信度。</p>
+              <p>完整度按已核对论文的实验类型计算，不代表科研置信度。</p>
             </div>
           </div>
           <div
@@ -291,15 +286,29 @@ export function OverviewPage({
               潜在混杂：{c.confound}
             </div>
           )}
+          {c.directState && (
+            <button
+              className={"screen-link " + c.directState + (edge < 0 ? " chosen" : "")}
+              onClick={() => setEdge(-1)}
+            >
+              直接试验 · {STATE_LABEL[c.directState]}
+            </button>
+          )}
           <div className="screen-edge-detail">
-            <span style={{ color: colors[c.states[edgeIndex]] }}>
-              {STATE_LABEL[c.states[edgeIndex]]}
+            <span
+              style={{
+                color: colors[(edge < 0 ? c.directState : c.states[edgeIndex]) || "missing"],
+              }}
+            >
+              {STATE_LABEL[(edge < 0 ? c.directState : c.states[edgeIndex]) || "missing"]}
             </span>
             <b>
-              {c.nodes[edgeIndex]} → {c.nodes[edgeIndex + 1]}
+              {edge < 0
+                ? `${c.nodes[0]} → ${c.nodes[c.nodes.length - 1]}`
+                : `${c.nodes[edgeIndex]} → ${c.nodes[edgeIndex + 1]}`}
             </b>
             <p>
-              {(c.edges[edgeIndex] || [])
+              {(edge < 0 ? c.directRing || [] : c.edges[edgeIndex] || [])
                 .map((paper) => `${paper.source}。${paper.summary}`)
                 .join("") || c.gap}
             </p>
@@ -375,7 +384,7 @@ export function OverviewPage({
       </div>
       <footer className="overview-footer">
         <Icon name="shield" size={17} />
-        <span>展示范围：6 个案例 / 6 条规则 / 3 种证据状态</span>
+        <span>展示范围：7 个案例 / 6 条规则 / 3 种证据状态</span>
         <span>真实文献检索与模型解析尚未接入</span>
       </footer>
     </div>

@@ -89,6 +89,18 @@ describe("自定义实验方案的有限规则自检", () => {
       false,
     );
   });
+  it("补链草稿里的读出层级会预填，不会当成已经做完实验", () => {
+    const f = prefillPlan("补链实验草稿。读出层级：蛋白磷酸化。结论层级：蛋白磷酸化。对照：待确认。");
+    expect(f.readout).toBe("phospho");
+    expect(f.claim).toBe("phospho");
+    expect(f.control).toBe("unknown");
+  });
+  it("读出层级里的细胞表型不会把体系预填成细胞实验", () => {
+    const f = prefillPlan("补链实验草稿。读出层级：细胞表型。结论层级：细胞表型。对照：待确认。");
+    expect(f.readout).toBe("phenotype");
+    expect(f.claim).toBe("phenotype");
+    expect(f.scope).toBe("other");
+  });
   it("基线与干预后终点的判断依赖用户确认", () => {
     expect(rule({ timing: "unknown" }, "C5").status).toBe("unknown");
     expect(rule({ timing: "no" }, "C5").status).toBe("defect");

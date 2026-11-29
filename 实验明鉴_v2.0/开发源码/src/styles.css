@@ -1301,6 +1301,17 @@ input:focus {
 .graph-edge:hover {
   filter: brightness(0.8);
 }
+.graph-edge.direct-ring {
+  width: auto;
+  max-width: calc(100% - 46px);
+  min-height: 0;
+  margin: 4px 23px 12px;
+  padding: 8px 12px;
+  border: 1px dashed currentColor;
+  border-radius: 8px;
+  white-space: normal;
+  text-align: left;
+}
 .graph-legend {
   display: flex;
   align-items: center;

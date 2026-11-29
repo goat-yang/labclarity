@@ -4,7 +4,11 @@ import {
   AUDIT_SEED_KEY,
   REASON_CASES,
   STATE_LABEL,
+  assignPaper,
+  caseTone,
+  draftReason,
   matchReason,
+  paperCatalog,
   repairDraft,
   type ReasonCase,
 } from "../domain/demo-cases";
@@ -31,6 +35,7 @@ type Workspace = {
   stage: number;
   labels: string[];
   boundary: string;
+  custom?: ReasonCase;
 };
 function stored<T>(key: string, fallback: T): T {
   try {
@@ -442,7 +447,7 @@ export function App() {
               </div>
               <div className="section-title">
                 <h2>
-                  精选演示案例 <span className="muted-tag">6 个预设剧本</span>
+                  精选演示案例 <span className="muted-tag">四则假设 · 三则方案</span>
                 </h2>
                 <button className="text-button" onClick={() => nav("/guide")}>
                   查看演示说明
@@ -472,14 +477,7 @@ export function App() {
                           <td>假设逻辑推演</td>
                           <td>
                             <span
-                              className={
-                                "badge " +
-                                (c.id === "A"
-                                  ? "direct"
-                                  : c.id === "B"
-                                    ? "missing"
-                                    : "indirect")
-                              }
+                              className={"badge " + caseTone(c.tag)}
                             >
                               {c.tag}
                             </span>
@@ -663,8 +661,8 @@ export function App() {
           <p>面向生物医药研究的因果逻辑与实验设计审查工作台。</p>
           <div className="notice">
             当前为 v2.0
-            本地方案自检工具。方案自检支持自由文本预填与人工确认，另保留六个机制与方案演示剧本。不接大模型、不联网检索、不解析
-            PDF。完整度为剧本展示值，不是科研置信度。
+            本地方案自检工具。方案自检支持自由文本预填与人工确认。假设推演有四则已核对剧本；写不进剧本的句子会拆成节点，边上先全部空着。不接大模型、不联网检索、不解析
+            PDF。完整度按已核对论文的实验类型计算，不是科研置信度。
           </div>
           <p>
             与通用问答的区别：把结论拆成可检查的环节，保留间接证据和断点，再用固定规则定位实验设计中的缺口。
@@ -793,7 +791,9 @@ function Research({
         ? work
         : { ...empty, mode, caseId: mode === "reason" ? "B" : "lab-fatal" },
     reason = mode === "reason";
-  const c = REASON_CASES.find((x) => x.id === w.caseId) || REASON_CASES[1],
+  const c =
+      (w.caseId === "custom" ? w.custom : REASON_CASES.find((x) => x.id === w.caseId)) ||
+      REASON_CASES[1],
     l = LAB_SCRIPTS.find((x) => x.id === w.caseId) || LAB_SCRIPTS[1],
     review = reviewLab(l);
   const [error, setError] = useState(""),
@@ -830,23 +830,41 @@ function Research({
   }
   function submit() {
     setError("");
-    const rc = matchReason(w.text),
-      lc = LAB_SCRIPTS.find((x) => x.planText.trim() === w.text.trim());
-    if ((reason && !rc) || (!reason && !lc)) {
-      setError(
-        "这段内容未匹配预设剧本。当前原型支持下方三个案例，请选择案例体验完整流程；自定义内容已保留为草稿。",
-      );
+    if (!reason) {
+      const lc = LAB_SCRIPTS.find((x) => x.planText.trim() === w.text.trim());
+      if (!lc) {
+        setError("这段方案未匹配预设剧本。方案校验请从下方三个案例进入；自由文本请用实验方案自检。");
+        return;
+      }
+      patch({ caseId: lc.id, stage: 1, labels: [], boundary: "", custom: undefined });
+      return;
+    }
+    const rc = matchReason(w.text);
+    if (rc) {
+      patch({
+        caseId: rc.id,
+        stage: 1,
+        labels: rc.nodes,
+        boundary: rc.boundary,
+        custom: undefined,
+      });
+      return;
+    }
+    const drafted = draftReason(w.text);
+    if (!drafted) {
+      setError("这句话还拆不出至少两个环节。可以写成「通过……从而……」，或点下方案例。");
       return;
     }
     patch({
-      caseId: reason ? rc!.id : lc!.id,
+      caseId: "custom",
       stage: 1,
-      labels: rc?.nodes || [],
-      boundary: rc?.boundary || "",
+      labels: drafted.nodes,
+      boundary: drafted.boundary,
+      custom: drafted,
     });
   }
   const reportText = reason
-    ? `实验明鉴假设逻辑推演报告\n${w.text}\n链路完整度：${c.score}%（按已核对论文的实验类型计算，不是当场检索）\n${c.conclusion}\n${w.labels.join(" → ")}\n适用边界：${w.boundary}\n${c.states.map((s, i) => `${w.labels[i]} → ${w.labels[i + 1]}：${STATE_LABEL[s]}\n${(c.edges[i] || []).map((p) => `${p.source}。${p.summary}`).join("\n")}`).join("\n")}\n缺口：${c.gap}\n建议：${c.suggestion}`
+    ? `实验明鉴假设逻辑推演报告\n${w.text}\n链路完整度：${c.score}%（按已核对论文的实验类型计算，不是当场检索）\n${c.conclusion}\n${w.labels.join(" → ")}\n适用边界：${w.boundary}\n${c.states.map((s, i) => `${w.labels[i]} → ${w.labels[i + 1]}：${STATE_LABEL[s]}\n${(c.edges[i] || []).map((p) => `${p.source}。${p.summary}`).join("\n")}`).join("\n")}${c.directState ? `\n直接试验 ${w.labels[0]} → ${w.labels[w.labels.length - 1]}：${STATE_LABEL[c.directState]}\n${(c.directRing || []).map((p) => `${p.source}。${p.summary}`).join("\n")}` : ""}\n缺口：${c.gap}\n建议：${c.suggestion}`
     : `实验明鉴实验方案校验报告\n${w.text}\n${review.headline}\n${review.rules.map((r) => `${r.id} ${r.name}：${r.status === "pass" ? "通过" : r.severity === "fatal" ? "致命缺陷" : "风险提示"}\n${r.finding}\n${r.suggestion || ""}`).join("\n\n")}`;
   async function exportDoc() {
     try {
@@ -990,7 +1008,7 @@ function Research({
                 }}
                 placeholder={
                   reason
-                    ? "例如：上调某微小 RNA，通过降低抗凋亡蛋白、促进细胞凋亡，逆转胰腺癌化疗耐药。"
+                    ? "例如：上调 miR-34，通过降低 Bcl-2、促进细胞凋亡，逆转胰腺癌化疗耐药。"
                     : "粘贴包含分组、操作、取样时间和检测方法的实验方案，或选用下方预设案例。"
                 }
                 rows={!reason && inputMode === "steps" ? 3 : 7}
@@ -1041,14 +1059,7 @@ function Research({
                       }}
                     >
                       <span
-                        className={
-                          "badge " +
-                          (x.id === "A"
-                            ? "direct"
-                            : x.id === "B"
-                              ? "missing"
-                              : "indirect")
-                        }
+                        className={"badge " + caseTone(x.tag)}
                       >
                         {x.tag}
                       </span>
@@ -1124,7 +1135,7 @@ function Research({
               <div>
                 <b>关于当前版本</b>
                 <p>
-                  六个预设案例用于展示交互闭环。自定义文本暂不自动推理；文献数据不会被当作实时检索结果。
+                  四则假设使用已核对论文。写不进这四则的句子会拆成节点，每一环先记为缺失；只能从已有论文目录里指定证据类型，不会编造文献。
                 </p>
               </div>
             </div>
@@ -1140,7 +1151,9 @@ function Research({
               </h2>
               <p className="subtext">
                 {reason
-                  ? "节点名称与适用边界可编辑。修改用于展示，不改变预设证据与判定。"
+                  ? c.id === "custom"
+                    ? "节点可以改。边上还没有论文，确认后每一环都是缺失，需要你从已核对目录里指定。"
+                    : "节点名称与适用边界可编辑。预设剧本的论文和判定不会因为改名而改变。"
                   : "核对干预、对照、检测与分析节点，再进入六项规则扫描。"}
               </p>
             </div>
@@ -1153,14 +1166,11 @@ function Research({
                 {c.nodes.map((_, i) => (
                   <label key={i}>
                     <span className="field-role">
-                      {
-                        [
-                          "干预手段 · 自变量",
-                          "中介机制",
-                          "中介机制",
-                          "预期表型 · 因变量",
-                        ][i]
-                      }
+                      {i === 0
+                        ? "干预手段 · 自变量"
+                        : i === c.nodes.length - 1
+                          ? "预期表型 · 因变量"
+                          : "中介机制"}
                     </span>
                     <input
                       value={w.labels[i] ?? c.nodes[i]}
@@ -1231,7 +1241,7 @@ function Research({
               </h2>
               <p className="subtext">
                 {reason
-                  ? "预设证据逐环挂载；间接支持始终保留为黄色。"
+                  ? "颜色按已核对论文计算。间接证据保持黄色，直接试验没接上的一环单独标出。"
                   : "根据所选方案的结构化事实，计算每条规则的命中结果。"}
               </p>
             </div>
@@ -1264,10 +1274,17 @@ function Research({
                         ? "未配置直接证据，保留断点"
                         : s === "indirect"
                           ? "只有间接或相关性支持，不能判为因果"
-                          : "预设直接支持已挂载"}
+                          : "这一环有干预性证据"}
                     </small>
                   </p>
                 ))}
+                {c.directState && progress >= c.states.length && (
+                  <p>
+                    <span className={"badge " + c.directState}>{STATE_LABEL[c.directState]}</span>
+                    直接试验 {w.labels[0]} → {w.labels[w.labels.length - 1]}
+                    <small>线性各环成立，不能代替这一环。</small>
+                  </p>
+                )}
               </div>
             </>
           ) : (
@@ -1440,11 +1457,11 @@ function Research({
             className={
               "result-banner " +
               (reason
-                ? c.id === "A"
+                ? c.tag === "完整链路"
                   ? "success"
-                  : c.id === "B"
-                    ? "danger"
-                    : "caution"
+                  : c.tag === "混杂警示" || c.tag === "含间接证据"
+                    ? "caution"
+                    : "danger"
                 : review.fatals.length
                   ? "danger"
                   : "success")
@@ -1453,10 +1470,7 @@ function Research({
             <div className="result-symbol">
               <Icon
                 name={
-                  reason
-                    ? c.id === "A"
-                      ? "check"
-                      : "warning"
+                  reason ? (c.tag === "完整链路" ? "check" : "warning")
                     : review.fatals.length
                       ? "warning"
                       : "check"
@@ -1510,7 +1524,7 @@ function Research({
                     支持与证据
                   </h2>
                   <p className="subtext">
-                    以下为预设证据状态示意，未挂载已核验论文。
+                    每条边上的论文都来自已核对目录。自定义假设在指定之前没有论文。
                   </p>
                   {c.states.map((s, i) => (
                     <button
@@ -1530,6 +1544,20 @@ function Research({
                       <Icon name="chevron" size={16} />
                     </button>
                   ))}
+                  {c.directState && (
+                    <button className="evidence-row" onClick={() => setEdge(-1)}>
+                      <span className={"status-mark " + c.directState}>
+                        {c.directState === "direct" ? "✓" : c.directState === "indirect" ? "~" : "!"}
+                      </span>
+                      <span>
+                        <b>
+                          {w.labels[0]} → {w.labels[w.labels.length - 1]}
+                        </b>
+                        <small>直接试验 · {STATE_LABEL[c.directState]} · 点击查看</small>
+                      </span>
+                      <Icon name="chevron" size={16} />
+                    </button>
+                  )}
                 </section>
                 <section className="panel gap-panel">
                   <h2>
@@ -1540,7 +1568,7 @@ function Research({
                   <div className="suggestion">
                     <b>建议补充</b>
                     <p>{c.suggestion}</p>
-                    {c.states.includes("missing") && (
+                    {(c.states.includes("missing") || c.directState === "missing") && (
                       <button
                         className="button primary"
                         onClick={() => sendRepair(repairDraft(c))}
@@ -1610,7 +1638,7 @@ function Research({
           <div className="notice">
             <Icon name="help" size={18} />
             {reason
-              ? "本报告展示预设推理流程。节点编辑不代表证据重新验证。"
+              ? "改节点名称不会重新核对论文。自定义链的颜色只在你指定证据类型后改变。"
               : "本报告依据预设方案的结构化事实与六条规则生成；通过规则检查不等同于证明生物学机制。"}
           </div>
           <div className="bottom-actions">
@@ -1632,19 +1660,23 @@ function Research({
       )}
       {edge !== null && (
         <Modal title="逐环证据核验" close={() => setEdge(null)} drawer>
-          <span className={"badge " + c.states[edge]}>
-            {STATE_LABEL[c.states[edge]]}
+          <span className={"badge " + (edge < 0 ? c.directState : c.states[edge])}>
+            {STATE_LABEL[(edge < 0 ? c.directState : c.states[edge]) || "missing"]}
           </span>
           <h3 className="drawer-chain">
-            {w.labels[edge]} → {w.labels[edge + 1]}
+            {edge < 0
+              ? `${w.labels[0]} → ${w.labels[w.labels.length - 1]}`
+              : `${w.labels[edge]} → ${w.labels[edge + 1]}`}
           </h3>
           <p className="subtext">
-            颜色按这些论文的实验类型计算。这里不是当场检索，也没有 PMID 核验接口。
+            {edge < 0
+              ? "这一环是干预到最终表型的直接试验。线性各环成立，不能代替它。"
+              : "颜色按这些论文的实验类型计算。这里不是当场检索，也没有 PMID 核验接口。"}
           </p>
-          {(c.edges[edge] || []).length === 0 ? (
+          {(edge < 0 ? c.directRing || [] : c.edges[edge] || []).length === 0 ? (
             <p>这一环没有挂上能许可它的论文。</p>
           ) : (
-            c.edges[edge].map((paper) => (
+            (edge < 0 ? c.directRing || [] : c.edges[edge]).map((paper) => (
               <article className="panel" key={paper.title + paper.summary}>
                 <b>{paper.source}</b>
                 <p>{paper.title}</p>
@@ -1657,21 +1689,54 @@ function Research({
               </article>
             ))
           )}
+          {c.id === "custom" && edge >= 0 && (
+            <div className="suggestion">
+              <b>从已核对论文里指定这一环</b>
+              <p>指定只改变你选择的证据类型。系统不会判断这篇是不是在研究当前两个节点。</p>
+              {paperCatalog().map((paper) => (
+                <article className="panel" key={paper.source + paper.title}>
+                  <b>{paper.source}</b>
+                  <p>{paper.summary}</p>
+                  <div className="actions">
+                    {(
+                      [
+                        ["direct", "当作直接证据"],
+                        ["indirect", "当作间接材料"],
+                        ["missing", "挂上但这一环仍缺失"],
+                      ] as const
+                    ).map(([kind, label]) => (
+                      <button
+                        className="text-button"
+                        key={kind}
+                        onClick={() =>
+                          patch({ custom: assignPaper(c, edge, paper, kind) })
+                        }
+                      >
+                        {label}
+                      </button>
+                    ))}
+                  </div>
+                </article>
+              ))}
+            </div>
+          )}
           <div className="suggestion">
             <b>下一步动作</b>
             <p>{c.suggestion}</p>
           </div>
-          {c.states[edge] === "missing" && (
+          {(edge < 0 ? c.directState === "missing" : c.states[edge] === "missing") && (
             <button className="button primary full" onClick={() => sendRepair(repairDraft(c))}>
               把这一环送去方案自检
             </button>
           )}
           <button
             className="button primary full"
-            onClick={() => toggleSave(`${c.id}-${edge}`)}
+            onClick={() => toggleSave(edge < 0 ? `${c.id}-ring` : `${c.id}-${edge}`)}
           >
             <Icon name="book" size={17} />
-            {saved.includes(`${c.id}-${edge}`) ? "取消收藏" : "收藏证据核验卡"}
+            {saved.includes(edge < 0 ? `${c.id}-ring` : `${c.id}-${edge}`)
+              ? "取消收藏"
+              : "收藏证据核验卡"}
           </button>
         </Modal>
       )}
@@ -1816,6 +1881,16 @@ function Graph({
               <span>潜在混杂 · 同时影响机制与终点</span>
             </div>
           )}
+          {c.directState && (
+            <button
+              className={"graph-edge direct-ring " + c.directState}
+              disabled={progress < c.states.length}
+              onClick={() => onEdge(-1)}
+            >
+              直接试验 {labels[0] || c.nodes[0]} → {labels[labels.length - 1] || c.nodes[c.nodes.length - 1]}：
+              {STATE_LABEL[c.directState]}
+            </button>
+          )}
         </div>
       </div>
       <div className="graph-legend">
@@ -1842,12 +1917,20 @@ function EvidenceLibrary({
   const [q, setQ] = useState("");
   const entries = saved
     .map((id) => {
-      const [c, e] = id.split("-");
-      return { id, c: REASON_CASES.find((x) => x.id === c)!, edge: Number(e) };
+      const ring = id.endsWith("-ring");
+      const caseId = ring ? id.slice(0, -5) : id.slice(0, id.lastIndexOf("-"));
+      const edge = ring ? -1 : Number(id.slice(id.lastIndexOf("-") + 1));
+      return { id, c: REASON_CASES.find((x) => x.id === caseId), edge };
     })
-    .filter((x) => x.c && x.edge < 3);
+    .filter(
+      (x): x is { id: string; c: ReasonCase; edge: number } =>
+        !!x.c && (x.edge === -1 ? !!x.c.directRing : x.edge >= 0 && x.edge < x.c.states.length),
+    );
   const filtered = entries.filter((x) =>
-    (x.c.title + x.c.nodes[x.edge] + x.c.nodes[x.edge + 1])
+    (x.c.title +
+      (x.edge < 0
+        ? x.c.nodes[0] + x.c.nodes[x.c.nodes.length - 1]
+        : x.c.nodes[x.edge] + x.c.nodes[x.edge + 1]))
       .toLowerCase()
       .includes(q.toLowerCase()),
   );
@@ -1860,7 +1943,7 @@ function EvidenceLibrary({
       />
       <div className="notice amber">
         <Icon name="help" size={18} />
-        收藏的是这三则剧本里已经核对过的论文卡片。真实文献检索与 PDF 解析尚未接入。
+        收藏的是已核对剧本里的论文卡片。自定义假设的指定不会写进这份目录。真实文献检索与 PDF 解析尚未接入。
       </div>
       <div className="section-title">
         <h2>
@@ -1881,18 +1964,25 @@ function EvidenceLibrary({
         <div className="library-grid">
           {filtered.map((x) => (
             <article className="panel library-card" key={x.id}>
-              <span className={"badge " + x.c.states[x.edge]}>
-                {STATE_LABEL[x.c.states[x.edge]]}
+              <span
+                className={
+                  "badge " + (x.edge < 0 ? x.c.directState || "missing" : x.c.states[x.edge])
+                }
+              >
+                {STATE_LABEL[(x.edge < 0 ? x.c.directState : x.c.states[x.edge]) || "missing"]}
               </span>
               <h2>
-                {x.c.nodes[x.edge]} → {x.c.nodes[x.edge + 1]}
+                {x.edge < 0
+                  ? `${x.c.nodes[0]} → ${x.c.nodes[x.c.nodes.length - 1]}`
+                  : `${x.c.nodes[x.edge]} → ${x.c.nodes[x.edge + 1]}`}
               </h2>
               <p>
                 {x.c.title} · DEMO-{x.c.id}-{x.edge + 1}
               </p>
               <div className="notice">
-                {(x.c.edges[x.edge] || []).map((paper) => paper.source).join("；") ||
-                  "这一环没有可接上的论文"}
+                {(x.edge < 0 ? x.c.directRing || [] : x.c.edges[x.edge] || [])
+                  .map((paper) => paper.source)
+                  .join("；") || "这一环没有可接上的论文"}
               </div>
               <div className="engine-bottom">
                 <button
@@ -1945,12 +2035,12 @@ function Guide({ start }: { start: (m: Mode, id?: string) => void }) {
           </Link>
         </div>
         <p>
-          实验明鉴聚焦生物湿实验方案的设计自检：先确认分组、样本和检测信息，再定位问题，给出修改方向，并支持修改后复检。机制推演作为预设演示保留。
+          实验明鉴聚焦生物湿实验方案的设计自检：先确认分组、样本和检测信息，再定位问题，给出修改方向，并支持修改后复检。假设演示用四则已核对剧本：KRAS G12C 完整链路、miR-34 中间断链、PD-1 混杂、IDO1 直接试验未接上。
         </p>
       </section>
       <div className="section-title">
         <h2>一分钟演示路线</h2>
-        <span>聚焦两个问题和两类缺口</span>
+        <span>方案自检走五只小鼠；假设可另开 KRAS、miR-34、PD-1 或 IDO1</span>
       </div>
       <div className="guide-grid">
         {[
@@ -1985,7 +2075,10 @@ function Guide({ start }: { start: (m: Mode, id?: string) => void }) {
       <div className="actions">
         <button className="button primary" onClick={() => start("reason", "B")}>
           <Icon name="play" size={17} />
-          开始断链演示
+          开始 miR-34 断链演示
+        </button>
+        <button className="button white" onClick={() => start("reason", "D")}>
+          开始 IDO1 直接试验演示
         </button>
         <button
           className="button green"
@@ -2039,7 +2132,7 @@ function Guide({ start }: { start: (m: Mode, id?: string) => void }) {
           </table>
         </div>
         <p className="subtext">
-          这些是工作流与输出约束的差异。三则假设剧本使用已核对的公开论文，边的颜色按实验类型计算；用户任意输入仍不会被编成一条链。
+          这些是工作流与输出约束的差异。四则假设剧本使用已核对的公开论文，边的颜色按实验类型计算。写不进剧本的句子只拆节点，环先全部空着，不会编出论文。
         </p>
       </section>
       <section className="panel boundaries">
@@ -2051,7 +2144,7 @@ function Guide({ start }: { start: (m: Mode, id?: string) => void }) {
               已经可以体验
             </h3>
             <p>
-              自由方案输入、关键信息确认、八项设计检查、三条改进方向、修改复检、报告导出和草稿保存；另保留六个图谱与方案演示剧本。
+              自由方案输入、关键信息确认、八项设计检查、三条改进方向、修改复检、报告导出和草稿保存；另有四则假设剧本和三则方案剧本。写不进剧本的假设会拆成全缺失的链。
             </p>
           </article>
           <article>
@@ -2061,7 +2154,7 @@ function Guide({ start }: { start: (m: Mode, id?: string) => void }) {
             </h3>
             <p>
               复杂语义自动解析、真实统计功效计算、大模型、PubMed 检索、PDF
-              解析、已核验的文献引用、账号与团队协作。当前页面不会将这些功能显示为已完成。
+              解析、自动判断一篇论文是否对得上当前两个节点、账号与团队协作。当前页面不会将这些功能显示为已完成。
             </p>
           </article>
         </div>

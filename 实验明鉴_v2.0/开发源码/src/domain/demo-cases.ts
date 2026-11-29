@@ -1,6 +1,12 @@
 import { classifyPapers, type EvidenceKind } from "./engine";
 
 export type LinkState = EvidenceKind;
+
+export function caseTone(tag: string) {
+  if (tag === "完整链路") return "direct";
+  if (tag === "混杂警示" || tag === "含间接证据") return "indirect";
+  return "missing";
+}
 export interface ReasonPaper {
   source: string;
   title: string;
@@ -17,6 +23,9 @@ export interface ReasonCase {
   nodes: string[];
   boundary: string;
   edges: ReasonPaper[][];
+  /** 干预到最终表型的直接试验。线性各环成立时，这一环仍可以接不上。 */
+  directRing?: ReasonPaper[];
+  directState?: LinkState;
   states: LinkState[];
   score: number;
   conclusion: string;
@@ -34,36 +43,57 @@ export const STATE_LABEL: Record<LinkState, string> = {
 function build(
   draft: Omit<
     ReasonCase,
-    "tag" | "states" | "score" | "conclusion" | "gap" | "suggestion"
+    | "tag"
+    | "states"
+    | "score"
+    | "conclusion"
+    | "gap"
+    | "suggestion"
+    | "directState"
   >,
 ): ReasonCase {
   const states = draft.edges.map((papers) => classifyPapers(papers));
+  const directState = draft.directRing ? classifyPapers(draft.directRing) : undefined;
+  const counted = directState ? [...states, directState] : states;
   const score = Math.round(
-    (states.reduce((sum, state) => sum + (state === "direct" ? 1 : state === "indirect" ? 0.5 : 0), 0) /
-      states.length) *
+    (counted.reduce((sum, state) => sum + (state === "direct" ? 1 : state === "indirect" ? 0.5 : 0), 0) /
+      counted.length) *
       100,
   );
   const missing = states.findIndex((state) => state === "missing");
-  const from = missing >= 0 ? draft.nodes[missing] : "";
-  const to = missing >= 0 ? draft.nodes[missing + 1] : "";
+  const directBroken = directState === "missing";
+  const from = missing >= 0 ? draft.nodes[missing] : directBroken ? draft.nodes[0] : "";
+  const to =
+    missing >= 0 ? draft.nodes[missing + 1] : directBroken ? draft.nodes[draft.nodes.length - 1] : "";
   const suggestion =
-    missing >= 0
+    missing >= 0 || directBroken
       ? `缺的是「${from}」和「${to}」之间的直接验证。建议在${draft.boundary}里干预前者，并直接测量后者。不要用前后两段间接证据把这一环补上。`
       : draft.confoundNote ||
         "当前各环都有干预性证据。结果仍限于所引论文的实验体系，不能外推成任意场景都成立。";
   const gap =
     missing >= 0
       ? `断在「${from}」到「${to}」。挂上的材料没有把这一环证明成直接因果。`
-      : draft.confoundNote || "各环都由干预性证据闭合。";
-  const conclusion =
-    missing >= 0
-      ? "链路不完整。间接或相关材料留在对应的边上，但不能把断环写成已经成立。"
+      : directBroken
+        ? `线性各环可以成立，但「${from}」到「${to}」的直接试验没有把这一步接上。前后成立不能代替这一环。`
+        : draft.confoundNote || "各环都由干预性证据闭合。";
+  const conclusion = missing >= 0
+    ? "链路不完整。间接或相关材料留在对应的边上，但不能把断环写成已经成立。"
+    : directBroken
+      ? "直接试验做了，这一环仍然接不上。线性通路上的支持不能把失败的直接读出涂成成立。"
       : draft.confound
         ? "主链各环有干预性证据，但假设没写的因素还挂在旁边。不能把这条链看成没有保留条件。"
         : "每一环都有干预性证据，链路可以闭合。";
   const tag =
-    missing >= 0 ? "中间断链" : draft.confound ? "混杂警示" : states.includes("indirect") ? "含间接证据" : "完整链路";
-  return { ...draft, states, score, tag, conclusion, gap, suggestion };
+    missing >= 0
+      ? "中间断链"
+      : directBroken
+        ? "直接试验未接上"
+        : draft.confound
+          ? "混杂警示"
+          : states.includes("indirect")
+            ? "含间接证据"
+            : "完整链路";
+  return { ...draft, states, directState, score, tag, conclusion, gap, suggestion };
 }
 
 export const REASON_CASES: ReasonCase[] = [
@@ -169,6 +199,47 @@ export const REASON_CASES: ReasonCase[] = [
       ],
     ],
   }),
+  build({
+    id: "D",
+    title: "IDO1 与肿瘤缩小",
+    input: "抑制 IDO1 会降低犬尿氨酸，从而使肿瘤缩小。",
+    nodes: ["IDO1 抑制", "犬尿氨酸下降", "肿瘤缩小"],
+    boundary: "表达 IDO1 的荷瘤体系",
+    edges: [
+      [
+        {
+          source: "Koblish 等，Molecular Cancer Therapeutics，2010",
+          title:
+            "Hydroxyamidine inhibitors of indoleamine-2,3-dioxygenase potently suppress systemic tryptophan catabolism and the growth of IDO-expressing tumors",
+          experimentType: "interventional",
+          summary: "口服 INCB024360 后，血浆和肿瘤里的犬尿氨酸下降。",
+          conclusion: "抑制 IDO1 可以降低犬尿氨酸。",
+        },
+      ],
+      [
+        {
+          source: "Triplett 等，Nature Biotechnology，2018",
+          title:
+            "Reversal of indoleamine 2,3-dioxygenase–mediated cancer immune suppression by systemic kynurenine depletion with a therapeutic enzyme",
+          experimentType: "interventional",
+          summary: "用酶直接降解犬尿氨酸后，肿瘤生长减慢，瘤内 CD8 T 细胞增多。这一步干预的是犬尿氨酸，不是 IDO1 抑制剂。",
+          conclusion: "直接降低犬尿氨酸可以抑制肿瘤生长。",
+        },
+      ],
+    ],
+    directRing: [
+      {
+        source: "Long 等，The Lancet Oncology，2019",
+        title:
+          "Epacadostat plus pembrolizumab versus placebo plus pembrolizumab in patients with unresectable or metastatic melanoma (ECHO-301/KEYNOTE-252)",
+        experimentType: "interventional",
+        supports: false,
+        summary:
+          "epacadostat 加上 pembrolizumab，无进展生存没有优于单用 pembrolizumab。这篇直接试验不能推出「抑制 IDO1 会使肿瘤缩小」。Koblish 等的题目写到小鼠肿瘤生长，这份演示不把那一项结果自动写成这一步已经接上。",
+        conclusion: "",
+      },
+    ],
+  }),
 ];
 
 export function matchReason(text: string) {
@@ -176,18 +247,115 @@ export function matchReason(text: string) {
   return REASON_CASES.find((item) => item.input.replace(/\s/g, "") === normalized);
 }
 
+function readoutLines(name: string) {
+  if (/磷酸化|pERK|p-ERK/i.test(name)) return ["读出层级：蛋白磷酸化", "结论层级：蛋白磷酸化"];
+  if (/mRNA|转录/.test(name)) return ["读出层级：mRNA", "结论层级：mRNA"];
+  if (/转移|迁移/.test(name)) return ["读出层级：迁移转移", "结论层级：迁移转移"];
+  if (/蛋白|Bcl-2|Bcl2/i.test(name)) return ["读出层级：蛋白表达", "结论层级：蛋白表达"];
+  return ["读出层级：细胞表型", "结论层级：细胞表型"];
+}
+
 export function repairDraft(item: ReasonCase) {
   const index = item.states.findIndex((state) => state === "missing");
-  if (index < 0) return "";
+  const broken =
+    index >= 0
+      ? { from: item.nodes[index], to: item.nodes[index + 1] }
+      : item.directState === "missing"
+        ? { from: item.nodes[0], to: item.nodes[item.nodes.length - 1] }
+        : null;
+  if (!broken) return "";
   return [
     `补链实验草稿。来自假设：${item.input}`,
-    `需要补的一环：${item.nodes[index]} → ${item.nodes[index + 1]}。`,
+    `需要补的一环：${broken.from} → ${broken.to}。`,
     item.suggestion,
     "对象：待确认。",
     "对照：待确认。请写明与这一环对应的对照。",
-    `检测：直接测量「${item.nodes[index + 1]}」。`,
+    `检测：直接测量「${broken.to}」。`,
+    ...readoutLines(broken.to),
     "预期结果：待确认。",
   ].join("\n");
+}
+
+export function draftReason(text: string): ReasonCase | null {
+  const cleaned = text.trim();
+  if (cleaned.length < 8) return null;
+  let nodes: string[] = [];
+  const byThrough = cleaned.split(/通过|经由/);
+  if (byThrough.length === 2) {
+    const tail = byThrough[1].split(/从而|进而|导致/);
+    if (tail.length >= 2) nodes = [byThrough[0], tail[0], tail.slice(1).join("")];
+  }
+  if (nodes.length < 2) {
+    nodes = cleaned
+      .split(/[，,；;。]/)
+      .map((part) => part.trim())
+      .filter((part) => part.length >= 2)
+      .slice(0, 4);
+  }
+  nodes = nodes
+    .map((part) =>
+      part
+        .replace(/^(用|将|把)/, "")
+        .replace(/^[，,\s]+|[，,。！!？?\s]+$/g, "")
+        .trim(),
+    )
+    .filter((part) => part.length >= 2 && part.length <= 40);
+  if (nodes.length < 2) return null;
+  return build({
+    id: "custom",
+    title: "自定义假设",
+    input: cleaned,
+    nodes,
+    boundary: "待确认的实验体系",
+    edges: nodes.slice(1).map(() => []),
+  });
+}
+
+export function assignPaper(
+  item: ReasonCase,
+  edgeIndex: number,
+  paper: ReasonPaper,
+  kind: LinkState,
+): ReasonCase {
+  if (item.id !== "custom" || edgeIndex < 0 || edgeIndex >= item.edges.length) return item;
+  const assigned: ReasonPaper = {
+    ...paper,
+    experimentType: kind === "indirect" ? "observational" : "interventional",
+    supports: kind === "missing" ? false : undefined,
+    conclusion:
+      kind === "missing" ? "" : paper.conclusion || "由使用者指定这篇论文与这一环有关。",
+    summary:
+      paper.summary +
+      "颜色按使用者指定的证据类型计算，系统没有判断这篇论文是不是在研究当前两个节点。",
+  };
+  const edges = item.edges.map((list, index) => (index === edgeIndex ? [...list, assigned] : list));
+  return build({
+    id: item.id,
+    title: item.title,
+    input: item.input,
+    nodes: item.nodes,
+    boundary: item.boundary,
+    edges,
+    confound: item.confound,
+    confoundNote: item.confoundNote,
+    directRing: item.directRing,
+  });
+}
+
+export function paperCatalog(): ReasonPaper[] {
+  const seen = new Set<string>();
+  const papers: ReasonPaper[] = [];
+  for (const item of REASON_CASES) {
+    for (const edge of [...item.edges, ...(item.directRing ? [item.directRing] : [])]) {
+      for (const paper of edge) {
+        const key = paper.source + paper.title;
+        if (seen.has(key)) continue;
+        seen.add(key);
+        papers.push(paper);
+      }
+    }
+  }
+  return papers;
 }
 
 export const AUDIT_SEED_KEY = "labclarity-audit-seed";

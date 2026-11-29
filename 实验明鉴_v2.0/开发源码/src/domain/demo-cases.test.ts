@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { REASON_CASES, repairDraft } from "./demo-cases";
+import { assignPaper, draftReason, paperCatalog, REASON_CASES, repairDraft } from "./demo-cases";
 
 describe("假设剧本按论文计算边的状态", () => {
   it("KRAS 两环都是直接证据", () => {
@@ -25,5 +25,25 @@ describe("假设剧本按论文计算边的状态", () => {
     expect(item.confoundNote).toContain("LAG-3");
     expect(item.tag).toBe("混杂警示");
     expect(repairDraft(item)).toBe("");
+  });
+
+  it("IDO1 的线性两环成立，直接试验仍然接不上", () => {
+    const item = REASON_CASES.find((entry) => entry.id === "D")!;
+    expect(item.states).toEqual(["direct", "direct"]);
+    expect(item.directState).toBe("missing");
+    expect(item.tag).toBe("直接试验未接上");
+    expect(repairDraft(item)).toContain("读出层级：细胞表型");
+    expect(repairDraft(item)).toContain("IDO1 抑制");
+  });
+
+  it("对不上预设剧本的句子拆成全缺失的链，只能挂已有论文", () => {
+    const item = draftReason("敲低某个激酶，通过减少底物磷酸化，从而降低细胞增殖。");
+    expect(item?.nodes).toEqual(["敲低某个激酶", "减少底物磷酸化", "降低细胞增殖"]);
+    expect(item?.states.every((state) => state === "missing")).toBe(true);
+    const paper = paperCatalog()[0];
+    const next = assignPaper(item!, 0, paper, "direct");
+    expect(next.states[0]).toBe("direct");
+    expect(next.edges[0][0].summary).toContain("使用者指定");
+    expect(assignPaper(REASON_CASES[0], 0, paper, "direct")).toBe(REASON_CASES[0]);
   });
 });

@@ -95,8 +95,11 @@ export function prefillDetail(text: string): {
     if (value) quotes[key] = value;
   };
   const f = { ...EMPTY_FACTS };
-  if (/小鼠|大鼠|动物|只鼠/.test(text)) f.scope = "animal";
-  else if (/细胞|培养|转染/.test(text)) f.scope = "cell";
+  const scopeText = text
+    .replace(/读出层级：[^\n。]*/g, "")
+    .replace(/结论层级：[^\n。]*/g, "");
+  if (/小鼠|大鼠|动物|只鼠/.test(scopeText)) f.scope = "animal";
+  else if (/细胞|培养|转染/.test(scopeText)) f.scope = "cell";
   const n = "([0-9一二两三四五六七八九十]+)";
   const groupsHit = text.match(new RegExp("((?:分为|分成|共)\\s*" + n + "\\s*组)"));
   f.groups = number(groupsHit?.[2] || "");
@@ -168,6 +171,23 @@ export function prefillDetail(text: string): {
     /mRNA|qPCR/i.test(text)
   )
     f.readout = "mrna";
+  const levels = [
+    ["蛋白磷酸化", "phospho"],
+    ["mRNA", "mrna"],
+    ["蛋白表达", "protein"],
+    ["迁移转移", "metastasis"],
+    ["细胞表型", "phenotype"],
+  ] as const;
+  for (const [label, value] of levels) {
+    if (text.includes("读出层级：" + label)) {
+      f.readout = value;
+      note("readout", "读出层级：" + label);
+    }
+    if (text.includes("结论层级：" + label)) {
+      f.claim = value;
+      note("claim", "结论层级：" + label);
+    }
+  }
   return { facts: f, quotes };
 }
 const count = (s: string) =>
