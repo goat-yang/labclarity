@@ -31,8 +31,8 @@ export function ChainGraph({ analysis }: { analysis: Analysis }) {
             <motion.path
               key={edge.id}
               d={pathFor(edge)}
-              className={edge.status === "supported" ? "edge-line supported" : "edge-line broken"}
-              markerEnd={edge.status === "supported" ? "url(#arrow-supported)" : "url(#arrow-broken)"}
+              className={"edge-line " + edge.status}
+              markerEnd={edge.status === "broken" ? "url(#arrow-broken)" : "url(#arrow-supported)"}
               initial={reduce ? false : { opacity: 0 }}
               animate={{ opacity: 1 }}
               transition={{ delay: reduce ? 0 : edge.ring * 0.12, duration: 0.45 }}
@@ -57,7 +57,11 @@ export function ChainGraph({ analysis }: { analysis: Analysis }) {
             style={tagStyle(edge)}
             onClick={() => navigate(`/edge/${edge.id}`)}
           >
-            {edge.status === "supported" ? `第 ${edge.ring} 环 · 有证据` : `！！！ 第 ${edge.ring} 环断了`}
+            {edge.status === "supported"
+              ? `第 ${edge.ring} 环 · 有证据`
+              : edge.status === "indirect"
+                ? `第 ${edge.ring} 环 · 间接`
+                : `！！！ 第 ${edge.ring} 环断了`}
           </button>
         ))}
       </div>
@@ -69,7 +73,9 @@ export function ChainGraph({ analysis }: { analysis: Analysis }) {
               <strong>
                 {edge.fromName} → {edge.toName}
               </strong>
-              <em className={edge.status}>{edge.status === "supported" ? "有证据" : "！！！ 断链"}</em>
+              <em className={edge.status}>
+                {edge.status === "supported" ? "有证据" : edge.status === "indirect" ? "间接证据" : "！！！ 断链"}
+              </em>
             </button>
           </li>
         ))}

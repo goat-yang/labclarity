@@ -54,7 +54,7 @@ export interface DemoScript {
   evidences: Evidence[];
 }
 
-export type EdgeStatus = "supported" | "broken";
+export type EdgeStatus = "supported" | "indirect" | "broken";
 
 export interface AnalyzedEdge extends ScriptEdge {
   fromName: string;

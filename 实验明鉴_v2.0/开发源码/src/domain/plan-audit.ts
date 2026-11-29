@@ -1,9 +1,15 @@
 export type Answer = "yes" | "no" | "unknown";
+export type Allocation = "unknown" | "equal" | "unequal";
+export type AnimalSex = "unknown" | "male" | "female" | "both";
 export interface AuditFacts {
   scope: "animal" | "cell" | "other";
   groups: string;
   total: string;
   perGroup: string;
+  allocation: Allocation;
+  groupCounts: string;
+  sex: AnimalSex;
+  age: string;
   unit: string;
   primary: string;
   basis: string;
@@ -34,6 +40,10 @@ export const EMPTY_FACTS: AuditFacts = {
   groups: "",
   total: "",
   perGroup: "",
+  allocation: "unknown",
+  groupCounts: "",
+  sex: "unknown",
+  age: "",
   unit: "",
   primary: "",
   basis: "",
@@ -74,22 +84,54 @@ function number(s: string) {
   return "";
 }
 export function prefillPlan(text: string): AuditFacts {
+  return prefillDetail(text).facts;
+}
+export function prefillDetail(text: string): {
+  facts: AuditFacts;
+  quotes: Record<string, string>;
+} {
+  const quotes: Record<string, string> = {};
+  const note = (key: string, value: string) => {
+    if (value) quotes[key] = value;
+  };
   const f = { ...EMPTY_FACTS };
   if (/小鼠|大鼠|动物|只鼠/.test(text)) f.scope = "animal";
   else if (/细胞|培养|转染/.test(text)) f.scope = "cell";
   const n = "([0-9一二两三四五六七八九十]+)";
-  f.groups = number(
-    text.match(new RegExp("(?:分为|分成|共)\\s*" + n + "\\s*组"))?.[1] || "",
+  const groupsHit = text.match(new RegExp("((?:分为|分成|共)\\s*" + n + "\\s*组)"));
+  f.groups = number(groupsHit?.[2] || "");
+  note("groups", groupsHit?.[1] || "");
+  const perHit = text.match(new RegExp("(每组\\s*" + n + "\\s*(?:只|个独立样本))"));
+  f.perGroup = number(perHit?.[2] || "");
+  note("perGroup", perHit?.[1] || "");
+  const totalHit =
+    text.match(new RegExp("((?:共|总计|总共|使用|采用)\\s*" + n + "\\s*只)")) ||
+    (!f.perGroup ? text.match(new RegExp("(" + n + "\\s*只(?:小鼠|大鼠))")) : null);
+  f.total = number(totalHit?.[2] || "");
+  note("total", totalHit?.[1] || "");
+  const unequal = text.match(
+    /实验组\s*([0-9]+)\s*只[\s\S]{0,80}?对照组\s*([0-9]+)\s*只/,
   );
-  f.perGroup = number(
-    text.match(new RegExp("每组\\s*" + n + "\\s*(?:只|个独立样本)"))?.[1] || "",
-  );
-  const total =
-    text.match(
-      new RegExp("(?:共|总计|总共|使用|采用)\\s*" + n + "\\s*只"),
-    )?.[1] ||
-    (!f.perGroup ? text.match(new RegExp(n + "\\s*只(?:小鼠|大鼠)"))?.[1] : "");
-  f.total = number(total || "");
+  if (/不等额|各组数量不同|各组不等/.test(text) || (unequal && unequal[1] !== unequal[2])) {
+    f.allocation = "unequal";
+    f.groupCounts = unequal ? `实验组 ${unequal[1]} 只，对照组 ${unequal[2]} 只` : "";
+    note("allocation", unequal?.[0] || "不等额");
+  }
+  if (/雄性|雄鼠/.test(text) && /雌性|雌鼠/.test(text)) {
+    f.sex = "both";
+    note("sex", "雌雄");
+  } else if (/雄性|雄鼠/.test(text)) {
+    f.sex = "male";
+    note("sex", text.match(/雄性|雄鼠/)?.[0] || "");
+  } else if (/雌性|雌鼠/.test(text)) {
+    f.sex = "female";
+    note("sex", text.match(/雌性|雌鼠/)?.[0] || "");
+  }
+  const ageHit = text.match(/([0-9]+)\s*周龄/);
+  if (ageHit) {
+    f.age = ageHit[1];
+    note("age", ageHit[0]);
+  }
   f.repeats = number(
     text.match(new RegExp(n + "\\s*次(?:独立)?生物学重复"))?.[1] || "",
   );
@@ -99,15 +141,23 @@ export function prefillPlan(text: string): AuditFacts {
     ["random", "随机分组"],
     ["blind", "盲法"],
   ] as const) {
-    if (
+    const negative = text.match(
       new RegExp(
-        "(?:未设置|不设置|未设立|不设立|不设|未设|没有采用|没有设置|不采用|未采用|未进行|未做|不做|没有)\\s*" +
-          term,
-      ).test(text)
-    )
+        "((?:未设置|不设置|未设立|不设立|不设|未设|没有采用|没有设置|不采用|未采用|未进行|未做|不做|没有)\\s*" +
+          term +
+          ")",
+      ),
+    );
+    const positive = text.match(
+      new RegExp("((?:设置|设有|设立|采用|进行)\\s*" + term + ")"),
+    );
+    if (negative) {
       f[key] = "no";
-    else if (new RegExp("(?:设置|设有|设立|采用|进行)\\s*" + term).test(text))
+      note(key, negative[1]);
+    } else if (positive) {
       f[key] = "yes";
+      note(key, positive[1]);
+    }
   }
   if (/敲除|敲低|siRNA|shRNA/i.test(text)) f.genetic = "yes";
   if (/(?:未|不|没有)(?:进行|做)?(?:敲除|敲低)?效率验证/.test(text))
@@ -118,7 +168,7 @@ export function prefillPlan(text: string): AuditFacts {
     /mRNA|qPCR/i.test(text)
   )
     f.readout = "mrna";
-  return f;
+  return { facts: f, quotes };
 }
 const count = (s: string) =>
   /^\d+$/.test(s) && Number(s) > 0 ? Number(s) : null;
@@ -147,7 +197,18 @@ export function auditPlan(f: AuditFacts): AuditIssue[] {
   const groups = count(f.groups),
     total = count(f.total),
     per = count(f.perGroup);
-  if (f.scope !== "animal")
+  if (f.allocation === "unequal")
+    add(
+      "C2",
+      "样本分配",
+      f.groupCounts.trim() ? "risk" : "unknown",
+      f.groupCounts.trim()
+        ? `已声明不等额分配（${f.groupCounts}）。等额公式不用于这组数字，各组之和需人工核对。`
+        : "写了不等额分配，但没有逐组数量，无法核对总数。",
+      "样本与分组 · 不等额分配",
+      "逐组列出计划数量，并核对相加是否等于总数。",
+    );
+  else if (f.scope !== "animal")
     add(
       "C2",
       "样本分配",
@@ -288,6 +349,21 @@ export function auditPlan(f: AuditFacts): AuditIssue[] {
     "确认信息 · 随机分组 / 盲法",
     "补充分组分配方法、检测与分析阶段的盲法安排；如不适用，说明原因。",
   );
+  if (f.scope === "animal") {
+    const sexLabel =
+      f.sex === "male" ? "雄性" : f.sex === "female" ? "雌性" : f.sex === "both" ? "雌雄都有" : "";
+    const ready = f.sex !== "unknown" && f.age.trim().length > 0;
+    add(
+      "C9",
+      "动物性别与周龄",
+      ready ? "pass" : "unknown",
+      ready
+        ? `已声明${sexLabel}、${f.age} 周龄。声明本身不代表分组已经平衡。`
+        : "动物实验尚未同时写明性别和周龄。没写保持待确认，不据此判成设计错误。",
+      "样本与分组 · 性别 / 周龄",
+      "写明性别和周龄；雌雄或周龄混用时说明如何分配到各组。",
+    );
+  }
   return results;
 }
 export const AUDIT_EXAMPLE =
@@ -325,7 +401,7 @@ export function confirmedSummary(f: AuditFacts): string {
   return [
     `实验体系：${f.scope === "animal" ? "动物实验" : f.scope === "cell" ? "细胞实验" : "待确认 / 其他"}。`,
     f.scope === "animal"
-      ? `样本分配：${f.groups || "待确认"} 组，总计 ${f.total || "待确认"} 只，每组 ${f.perGroup || "待确认"} 只（仅核对等额分组）。`
+      ? `样本分配：${f.allocation === "unequal" ? "不等额，" + (f.groupCounts || "逐组数量待确认") : `${f.groups || "待确认"} 组，总计 ${f.total || "待确认"} 只，每组 ${f.perGroup || "待确认"} 只`}。性别：${f.sex === "male" ? "雄性" : f.sex === "female" ? "雌性" : f.sex === "both" ? "雌雄都有" : "待确认"}；周龄：${f.age || "待确认"}。`
       : `分组数量：${f.groups || "待确认"}；样本分配应按独立实验单位逐组列明。`,
     `独立实验单位：${f.unit || "待确认"}；生物学重复：${f.repeats || "待确认"} 次。`,
     `主要终点：${f.primary || "待确认"}；样本量决定依据：${f.basis || "待补充"}。`,

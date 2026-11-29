@@ -1,9 +1,11 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Link, useLocation, useNavigate } from "react-router-dom";
 import {
+  AUDIT_SEED_KEY,
   REASON_CASES,
   STATE_LABEL,
   matchReason,
+  repairDraft,
   type ReasonCase,
 } from "../domain/demo-cases";
 import { LAB_SCRIPTS } from "../domain/lab-scripts";
@@ -78,7 +80,7 @@ export function App() {
   const nav = useNavigate(),
     location = useLocation();
   const [reasonWork, setReasonWork] = useStored<Workspace>(
-      "causalab-reason-v2",
+      "causalab-reason-v3",
       empty,
     ),
     [verifyWork, setVerifyWork] = useStored<Workspace>("causalab-verify-v2", {
@@ -534,7 +536,7 @@ export function App() {
               <footer className="page-footer">
                 <Icon name="shield" size={16} />
                 用证据约束推理，用规则审视设计。
-                <span>方案自检使用本地规则；机制展示使用预设数据</span>
+                <span>方案自检使用本地规则；假设剧本按已核对论文计算，不做当场检索</span>
               </footer>
             </>
           )}
@@ -548,6 +550,10 @@ export function App() {
               start={start}
               notify={setToast}
               copy={copy}
+              sendRepair={(text) => {
+                sessionStorage.setItem(AUDIT_SEED_KEY, text);
+                nav("/audit");
+              }}
               saved={saved}
               toggleSave={(id) => {
                 setSaved((p) =>
@@ -767,6 +773,7 @@ function Research({
   start,
   notify,
   copy,
+  sendRepair,
   saved,
   toggleSave,
 }: {
@@ -777,6 +784,7 @@ function Research({
   start: (m: Mode, id?: string) => void;
   notify: (s: string) => void;
   copy: (s: string) => void;
+  sendRepair: (text: string) => void;
   saved: string[];
   toggleSave: (s: string) => void;
 }) {
@@ -838,7 +846,7 @@ function Research({
     });
   }
   const reportText = reason
-    ? `实验明鉴假设逻辑推演报告\n${w.text}\n剧本完整度：${c.score}%（预设展示值）\n${c.conclusion}\n${w.labels.join(" → ")}\n适用边界：${w.boundary}\n${c.states.map((s, i) => `${w.labels[i]} → ${w.labels[i + 1]}：${STATE_LABEL[s]}`).join("\n")}\n缺口：${c.gap}\n建议：${c.suggestion}\n证据状态为预设示意，无已核验论文。`
+    ? `实验明鉴假设逻辑推演报告\n${w.text}\n链路完整度：${c.score}%（按已核对论文的实验类型计算，不是当场检索）\n${c.conclusion}\n${w.labels.join(" → ")}\n适用边界：${w.boundary}\n${c.states.map((s, i) => `${w.labels[i]} → ${w.labels[i + 1]}：${STATE_LABEL[s]}\n${(c.edges[i] || []).map((p) => `${p.source}。${p.summary}`).join("\n")}`).join("\n")}\n缺口：${c.gap}\n建议：${c.suggestion}`
     : `实验明鉴实验方案校验报告\n${w.text}\n${review.headline}\n${review.rules.map((r) => `${r.id} ${r.name}：${r.status === "pass" ? "通过" : r.severity === "fatal" ? "致命缺陷" : "风险提示"}\n${r.finding}\n${r.suggestion || ""}`).join("\n\n")}`;
   async function exportDoc() {
     try {
@@ -1247,7 +1255,7 @@ function Research({
               />
               <div className="panel log-panel">
                 <b>链路构建日志</b>
-                {c.states.slice(0, Math.min(progress, 3)).map((s, i) => (
+                {c.states.slice(0, Math.min(progress, c.states.length)).map((s, i) => (
                   <p key={i}>
                     <span className={"badge " + s}>{STATE_LABEL[s]}</span>
                     {w.labels[i]} → {w.labels[i + 1]}
@@ -1532,6 +1540,14 @@ function Research({
                   <div className="suggestion">
                     <b>建议补充</b>
                     <p>{c.suggestion}</p>
+                    {c.states.includes("missing") && (
+                      <button
+                        className="button primary"
+                        onClick={() => sendRepair(repairDraft(c))}
+                      >
+                        把这一环送去方案自检
+                      </button>
+                    )}
                     <button
                       className="text-button"
                       onClick={() => copy(c.suggestion)}
@@ -1540,7 +1556,7 @@ function Research({
                       复制补链建议
                     </button>
                   </div>
-                  <small>完整度为预设展示值，不代表科研结论置信度。</small>
+                  <small>完整度按论文的实验类型计算，不代表科研结论置信度。</small>
                 </section>
               </div>
             </>
@@ -1622,48 +1638,34 @@ function Research({
           <h3 className="drawer-chain">
             {w.labels[edge]} → {w.labels[edge + 1]}
           </h3>
-          <div className="notice amber">
-            预设证据占位 ·
-            尚未挂载真实论文。以下用于展示卡片结构，不是文献摘录。
-          </div>
-          <dl className="evidence-details">
-            <dt>证据编号</dt>
-            <dd>
-              DEMO-{c.id}-{edge + 1}
-            </dd>
-            <dt>论文标题 / 年份 / PMID</dt>
-            <dd>待接入经核验的文献</dd>
-            <dt>实验类型</dt>
-            <dd>
-              {c.states[edge] === "direct"
-                ? "预设：干预实验"
-                : c.states[edge] === "indirect"
-                  ? "预设：观察或间接支持"
-                  : "未配置直接验证实验"}
-            </dd>
-            <dt>结论方向</dt>
-            <dd>
-              {c.states[edge] === "missing"
-                ? "当前证据不足，禁止自动补全"
-                : c.states[edge] === "indirect"
-                  ? "只能提供相关或间接支持，不能判为因果"
-                  : "预设为支持该关系，实际研究需核验原始实验"}
-            </dd>
-            <dt>强度</dt>
-            <dd>
-              {c.states[edge] === "direct"
-                ? "示意：直接支持"
-                : c.states[edge] === "indirect"
-                  ? "示意：有限支持"
-                  : "缺失"}
-            </dd>
-            <dt>需要核验的内容</dt>
-            <dd>干预方向、实验体系、目标读出、对照设置以及适用边界。</dd>
-          </dl>
+          <p className="subtext">
+            颜色按这些论文的实验类型计算。这里不是当场检索，也没有 PMID 核验接口。
+          </p>
+          {(c.edges[edge] || []).length === 0 ? (
+            <p>这一环没有挂上能许可它的论文。</p>
+          ) : (
+            c.edges[edge].map((paper) => (
+              <article className="panel" key={paper.title + paper.summary}>
+                <b>{paper.source}</b>
+                <p>{paper.title}</p>
+                <p>{paper.summary}</p>
+                {paper.conclusion ? <p>可写出的结论：{paper.conclusion}</p> : null}
+                <small>
+                  {paper.experimentType === "interventional" ? "干预性实验" : "观察或相关"}
+                  {paper.supports === false ? " · 不能把这一环接上" : ""}
+                </small>
+              </article>
+            ))
+          )}
           <div className="suggestion">
             <b>下一步动作</b>
             <p>{c.suggestion}</p>
           </div>
+          {c.states[edge] === "missing" && (
+            <button className="button primary full" onClick={() => sendRepair(repairDraft(c))}>
+              把这一环送去方案自检
+            </button>
+          )}
           <button
             className="button primary full"
             onClick={() => toggleSave(`${c.id}-${edge}`)}
@@ -1781,16 +1783,16 @@ function Graph({
                 key={i}
               >
                 <div className={"graph-node node-" + i}>
-                  <span>
-                    {i === 0 ? "干预因素" : i === 3 ? "预期表型" : "中介机制"}
+                    <span>
+                    {i === 0 ? "干预因素" : i === c.nodes.length - 1 ? "预期表型" : "中介机制"}
                   </span>
                   <Icon
-                    name={i === 0 ? "flask" : i === 3 ? "shield" : "network"}
+                    name={i === 0 ? "flask" : i === c.nodes.length - 1 ? "shield" : "network"}
                     size={25}
                   />
                   <b>{labels[i] || n}</b>
                 </div>
-                {i < 3 && (
+                {i < c.nodes.length - 1 && (
                   <button
                     disabled={progress <= i}
                     className={"graph-edge " + c.states[i]}
@@ -1858,7 +1860,7 @@ function EvidenceLibrary({
       />
       <div className="notice amber">
         <Icon name="help" size={18} />
-        当前资料库收藏的是演示核验卡。真实文献检索与 PDF 解析尚未接入。
+        收藏的是这三则剧本里已经核对过的论文卡片。真实文献检索与 PDF 解析尚未接入。
       </div>
       <div className="section-title">
         <h2>
@@ -1888,7 +1890,10 @@ function EvidenceLibrary({
               <p>
                 {x.c.title} · DEMO-{x.c.id}-{x.edge + 1}
               </p>
-              <div className="notice">待挂载经核验的论文来源</div>
+              <div className="notice">
+                {(x.c.edges[x.edge] || []).map((paper) => paper.source).join("；") ||
+                  "这一环没有可接上的论文"}
+              </div>
               <div className="engine-bottom">
                 <button
                   className="text-button"
@@ -2034,8 +2039,7 @@ function Guide({ start }: { start: (m: Mode, id?: string) => void }) {
           </table>
         </div>
         <p className="subtext">
-          这些是工作流与输出约束的差异；当前原型不宣称优于 GPT
-          的医学准确率，也未完成真实文献核验。
+          这些是工作流与输出约束的差异。三则假设剧本使用已核对的公开论文，边的颜色按实验类型计算；用户任意输入仍不会被编成一条链。
         </p>
       </section>
       <section className="panel boundaries">

@@ -33,7 +33,9 @@ export function EdgePage() {
         <span className="arrow"> → </span>
         {edge.toName}
       </h1>
-      <p className={`status-line ${edge.status}`}>{edge.status === "supported" ? "有证据" : "！！！ 断链"}</p>
+      <p className={`status-line ${edge.status}`}>
+        {edge.status === "supported" ? "有证据" : edge.status === "indirect" ? "只有间接证据" : "！！！ 断链"}
+      </p>
       <p className="lede">
         每条记录写明论文、实验类型，以及它能不能把这两个节点接上。观察性关联和阴性结果都留在这里，但不能把这条边画成已经成立。
       </p>

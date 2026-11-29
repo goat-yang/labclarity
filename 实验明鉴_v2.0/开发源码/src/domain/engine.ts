@@ -22,11 +22,40 @@ export function resolveScript(text: string, explicitId?: string | null): DemoScr
   return matchScript(text);
 }
 
+export type EvidenceKind = "direct" | "indirect" | "missing";
+
+export function classifyPapers(
+  items: Pick<Evidence, "experimentType" | "conclusion" | "supports">[],
+): EvidenceKind {
+  if (
+    items.some(
+      (item) =>
+        item.experimentType === "interventional" &&
+        item.supports !== false &&
+        item.conclusion.length > 0,
+    )
+  )
+    return "direct";
+  const denied = items.some((item) => item.supports === false);
+  if (
+    !denied &&
+    items.some(
+      (item) =>
+        item.experimentType === "observational" &&
+        item.supports !== false &&
+        item.conclusion.length > 0,
+    )
+  )
+    return "indirect";
+  return "missing";
+}
+
 export function evaluateScript(script: DemoScript): Analysis {
   const nodes = [script.intervention, script.mediator, script.phenotype];
   const edges = script.edges.map((edge) => analyzeEdge(edge, nodes, script.evidences));
   const breakEdge = edges.find((edge) => edge.status === "broken") ?? null;
-  const verdict = breakEdge ? "incomplete" : "complete";
+  const indirectEdge = edges.find((edge) => edge.status === "indirect") ?? null;
+  const verdict = breakEdge || indirectEdge ? "incomplete" : "complete";
   const suggestion = breakEdge ? suggestionFor(breakEdge) : null;
   const steps = edges.map((edge) => stepFor(edge, suggestion));
   const caveat =
@@ -52,12 +81,12 @@ function analyzeEdge(
   evidences: Evidence[],
 ): AnalyzedEdge {
   const related = evidences.filter((item) => item.from === edge.from && item.to === edge.to);
-  const supported = related.some(licenses);
+  const kind = classifyPapers(related);
   return {
     ...edge,
     fromName: nameOf(nodes, edge.from),
     toName: nameOf(nodes, edge.to),
-    status: supported ? "supported" : "broken",
+    status: kind === "direct" ? "supported" : kind === "indirect" ? "indirect" : "broken",
     evidences: related,
   };
 }
@@ -72,6 +101,23 @@ function licenses(item: Evidence): boolean {
 
 function stepFor(edge: AnalyzedEdge, suggestion: string | null): DerivationStep {
   const supporting = edge.evidences.filter(licenses);
+  if (edge.status === "indirect") {
+    const paper = edge.evidences.find(
+      (item) => item.experimentType === "observational" && item.supports !== false,
+    );
+    return {
+      ring: edge.ring,
+      edgeId: edge.id,
+      fromName: edge.fromName,
+      toName: edge.toName,
+      status: "indirect",
+      papers: edge.evidences,
+      headline: "这一步只有间接证据",
+      detail: paper
+        ? `${paper.source}。${paper.summary}间接或相关支持不能写成已经成立的因果。`
+        : "这一环没有干预性证据。",
+    };
+  }
   if (edge.status === "broken") {
     const blocking =
       edge.evidences.find((item) => item.supports === false) ??
@@ -114,6 +160,9 @@ function reportFor(
   breakEdge: AnalyzedEdge | null,
   caveat: string | null,
 ): string {
+  if (verdict === "incomplete" && !breakEdge) {
+    return "链路没有完全闭合。间接证据可以留在图上，但不能写成已经证明的因果。";
+  }
   if (verdict === "incomplete" && breakEdge) {
     const denied = breakEdge.evidences.some((item) => item.supports === false);
     const reason = denied ? "查到的直接试验不能把这一步接上。" : "这一环没有能接上的干预性证据。";

@@ -2,6 +2,7 @@ import { describe, it, expect } from "vitest";
 import {
   auditPlan,
   EMPTY_FACTS,
+  prefillDetail,
   prefillPlan,
   AUDIT_EXAMPLE,
 } from "./plan-audit";
@@ -62,6 +63,31 @@ describe("自定义实验方案的有限规则自检", () => {
       "defect",
     );
     expect(rule({ genetic: "no" }, "C6").status).toBe("pass");
+  });
+  it("预填保留触发它的原文片段", () => {
+    const detail = prefillDetail(AUDIT_EXAMPLE);
+    expect(detail.quotes.total).toContain("五只");
+    expect(detail.quotes.groups).toContain("两组");
+    expect(detail.quotes.control).toContain("未设置对照组");
+  });
+  it("不等额分组不套用等额公式", () => {
+    const f = prefillPlan(
+      "使用 12 只小鼠，分为两组。实验组 8 只，对照组 4 只，各组数量不等。",
+    );
+    expect(f.allocation).toBe("unequal");
+    expect(f.groupCounts).toContain("8");
+    expect(rule(f, "C2").status).not.toBe("defect");
+  });
+  it("没写性别和周龄时保持待确认", () => {
+    const animal = prefillPlan("使用五只小鼠，分为两组。");
+    expect(rule(animal, "C9").status).toBe("unknown");
+    const stated = prefillPlan("使用 8 只雄性小鼠，8 周龄，分为两组。");
+    expect(stated.sex).toBe("male");
+    expect(stated.age).toBe("8");
+    expect(rule(stated, "C9").status).toBe("pass");
+    expect(auditPlan(prefillPlan("培养细胞并测量结果")).some((item) => item.id === "C9")).toBe(
+      false,
+    );
   });
   it("基线与干预后终点的判断依赖用户确认", () => {
     expect(rule({ timing: "unknown" }, "C5").status).toBe("unknown");

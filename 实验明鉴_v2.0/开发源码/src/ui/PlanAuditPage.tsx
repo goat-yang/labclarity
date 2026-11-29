@@ -3,13 +3,14 @@ import {
   EMPTY_FACTS,
   AUDIT_EXAMPLE,
   auditPlan,
-  prefillPlan,
+  prefillDetail,
   alternatives,
   confirmedSummary,
   type AuditFacts,
   type AuditIssue,
   type Answer,
 } from "../domain/plan-audit";
+import { AUDIT_SEED_KEY } from "../domain/demo-cases";
 import { exportReport } from "../domain/export-report";
 import { Icon } from "./Icon";
 const LABEL = {
@@ -21,6 +22,7 @@ const LABEL = {
 type AuditState = {
   text: string;
   facts: AuditFacts;
+  quotes: Record<string, string>;
   stage: number;
   report: AuditIssue[];
   previous: AuditIssue[];
@@ -28,6 +30,7 @@ type AuditState = {
 const EMPTY: AuditState = {
   text: "",
   facts: EMPTY_FACTS,
+  quotes: {},
   stage: 0,
   report: [],
   previous: [],
@@ -57,6 +60,13 @@ export function PlanAuditPage() {
       }
     }),
     [message, setMessage] = useState(""), [focusField,setFocusField]=useState("");
+  useEffect(() => {
+    const seed = sessionStorage.getItem(AUDIT_SEED_KEY);
+    if (!seed) return;
+    sessionStorage.removeItem(AUDIT_SEED_KEY);
+    setState({ ...EMPTY, text: seed });
+    setMessage("已带入断链对应的补链草稿，请核对后再自检");
+  }, []);
   useEffect(() => {
     try {
       localStorage.setItem("labclarity-audit-v1", JSON.stringify(state));
@@ -110,8 +120,11 @@ export function PlanAuditPage() {
         <option value="no">否，明确没有</option>
       </select>
       <small>{hint}</small>
+      {cite(key)}
     </label>
   );
+  const cite = (key: string) =>
+    state.quotes[key] ? <small>原文：{state.quotes[key]}</small> : null;
   const quantity = (
     key: "groups" | "total" | "perGroup" | "repeats",
     title: string,
@@ -127,6 +140,7 @@ export function PlanAuditPage() {
         placeholder="未明确可留空"
         onChange={(e) => fact(key, e.target.value)}
       />
+      {cite(key)}
     </label>
   );
   return (
@@ -164,7 +178,8 @@ export function PlanAuditPage() {
           <form
             onSubmit={(e) => {
               e.preventDefault();
-              patch({ facts: prefillPlan(state.text), stage: 1 });
+              const detail = prefillDetail(state.text);
+              patch({ facts: detail.facts, quotes: detail.quotes, stage: 1 });
               setMessage("预填完成，请逐项核对；未识别内容保持待确认");
             }}
           >
@@ -240,6 +255,57 @@ export function PlanAuditPage() {
                 {quantity("groups", "分组数量")}
                 {quantity("total", "动物总数（只，仅动物实验）")}
                 {quantity("perGroup", "每组动物数（只，等额分组）")}
+                <label>
+                  分组是否等额
+                  <select
+                    id="audit-field-allocation"
+                    value={state.facts.allocation}
+                    onChange={(e) =>
+                      fact("allocation", e.target.value as AuditFacts["allocation"])
+                    }
+                  >
+                    <option value="unknown">待确认</option>
+                    <option value="equal">等额</option>
+                    <option value="unequal">不等额，需逐组列出</option>
+                  </select>
+                  {cite("allocation")}
+                </label>
+                <label>
+                  不等额时的各组数量
+                  <input
+                    id="audit-field-groupCounts"
+                    value={state.facts.groupCounts}
+                    maxLength={200}
+                    onChange={(e) => fact("groupCounts", e.target.value)}
+                    placeholder="例如：实验组 8 只，对照组 4 只"
+                  />
+                </label>
+                <label>
+                  动物性别
+                  <select
+                    id="audit-field-sex"
+                    value={state.facts.sex}
+                    onChange={(e) => fact("sex", e.target.value as AuditFacts["sex"])}
+                  >
+                    <option value="unknown">待确认 / 未说明</option>
+                    <option value="male">雄性</option>
+                    <option value="female">雌性</option>
+                    <option value="both">雌雄都有</option>
+                  </select>
+                  {cite("sex")}
+                </label>
+                <label>
+                  周龄
+                  <input
+                    id="audit-field-age"
+                    value={state.facts.age}
+                    inputMode="numeric"
+                    maxLength={6}
+                    onChange={(e) => fact("age", e.target.value)}
+                    placeholder="未写明可留空"
+                  />
+                  {cite("age")}
+                </label>
                 <label>
                   独立实验单位
                   <input
@@ -442,7 +508,7 @@ export function PlanAuditPage() {
                       aria-label={"回到信息核对："+r.name}
                       onClick={() => {
                         patch({ stage: 1 });
-                        setFocusField(({C1:"control",C2:"total",C3:"basis",C4:"unit",C5:"timing",C6:"efficiency",C7:"claim",C8:"random"} as Record<string,string>)[r.id]);
+                        setFocusField(({C1:"control",C2:"total",C3:"basis",C4:"unit",C5:"timing",C6:"efficiency",C7:"claim",C8:"random",C9:"sex"} as Record<string,string>)[r.id]);
                         setMessage("已定位到对应字段，修改后请再次自检");
                       }}
                     >

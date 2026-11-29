@@ -66,6 +66,20 @@ describe("三套演示", () => {
     expect(matchScript(complete.aliases[0])?.id).toBe(complete.id);
   });
 
+  it("只有观察性材料时保持间接，不涂成因果", () => {
+    const script = {
+      ...complete,
+      evidences: complete.evidences.map((item) =>
+        item.id === "kras-mp-1" ? { ...item, experimentType: "observational" as const } : item,
+      ),
+    };
+    const result = evaluateScript(script);
+    expect(result.edges[1].status).toBe("indirect");
+    expect(result.verdictLabel).toBe("链路不完整");
+    expect(result.steps[1].headline).toBe("这一步只有间接证据");
+    expect(result.report).toContain("间接证据");
+  });
+
   it("拿掉干预性证据后，这一环会断", () => {
     const script = {
       ...complete,

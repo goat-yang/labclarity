@@ -125,6 +125,7 @@ export function OverviewPage({
   const [caseId, setCaseId] = useState("B"),
     [edge, setEdge] = useState(2);
   const c = REASON_CASES.find((c) => c.id === caseId)!;
+  const edgeIndex = Math.min(edge, c.states.length - 1);
   const reviews = LAB_SCRIPTS.map(reviewLab),
     colors = { direct: "#5bd7ad", indirect: "#edbd64", missing: "#f18398" };
   const totals = { direct: 0, indirect: 0, missing: 0 };
@@ -258,19 +259,19 @@ export function OverviewPage({
               {c.nodes.map((n, i) => (
                 <div className="screen-unit" key={n}>
                   <div className="screen-node">
-                    <span>{i === 0 ? "干预" : i === 3 ? "表型" : "机制"}</span>
+                    <span>{i === 0 ? "干预" : i === c.nodes.length - 1 ? "表型" : "机制"}</span>
                     <Icon
-                      name={i === 0 ? "flask" : i === 3 ? "shield" : "network"}
+                      name={i === 0 ? "flask" : i === c.nodes.length - 1 ? "shield" : "network"}
                       size={27}
                     />
                     <b>{n}</b>
                   </div>
-                  {i < 3 && (
+                  {i < c.nodes.length - 1 && (
                     <button
                       className={
                         "screen-link " +
                         c.states[i] +
-                        (edge === i ? " chosen" : "")
+                        (edgeIndex === i ? " chosen" : "")
                       }
                       aria-label={`${n}到${c.nodes[i + 1]}：${STATE_LABEL[c.states[i]]}，查看说明`}
                       onClick={() => setEdge(i)}
@@ -291,18 +292,16 @@ export function OverviewPage({
             </div>
           )}
           <div className="screen-edge-detail">
-            <span style={{ color: colors[c.states[edge]] }}>
-              {STATE_LABEL[c.states[edge]]}
+            <span style={{ color: colors[c.states[edgeIndex]] }}>
+              {STATE_LABEL[c.states[edgeIndex]]}
             </span>
             <b>
-              {c.nodes[edge]} → {c.nodes[edge + 1]}
+              {c.nodes[edgeIndex]} → {c.nodes[edgeIndex + 1]}
             </b>
             <p>
-              {c.states[edge] === "direct"
-                ? "演示数据中配置为直接支持；真实研究需核验原始实验及其适用边界。"
-                : c.states[edge] === "indirect"
-                  ? "当前仅配置间接或相关性支持，不能标记为已成立的因果关系。"
-                  : c.gap}
+              {(c.edges[edgeIndex] || [])
+                .map((paper) => `${paper.source}。${paper.summary}`)
+                .join("") || c.gap}
             </p>
           </div>
           <button
