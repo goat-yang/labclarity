@@ -1,0 +1,18 @@
+import {readFile,readdir} from 'node:fs/promises';
+import vm from 'node:vm';
+import assert from 'node:assert/strict';
+const html=await readFile('启动实验明鉴.html','utf8');
+const scripts=[...html.matchAll(/<script\b([^>]*)>([\s\S]*?)<\/script>/g)];
+assert.equal(scripts.length,1);
+assert.ok(!/\bsrc\s*=/.test(scripts[0][1]));
+assert.ok(!/<link\b[^>]*href=["'][^"']+\.css/i.test(html));
+assert.ok(!/@import\b/.test(html));
+let appended;
+const sandbox={atob:s=>Buffer.from(s,'base64').toString('binary'),Uint8Array,TextDecoder,document:{createElement:tag=>({tag}),head:{append:entry=>{appended=entry}}}};
+vm.runInNewContext(scripts[0][2],sandbox,{timeout:1000});
+assert.equal(appended.tag,'script');assert.equal(appended.type,'module');
+const entryFile=(await readdir('dist/assets')).find(x=>x.endsWith('.js'));
+const original=await readFile('dist/assets/'+entryFile,'utf8');
+assert.equal(appended.textContent,original);
+new vm.Script(appended.textContent);
+console.log('离线封装检查通过：入口解码与构建脚本逐字一致，脚本语法有效，无外部样式依赖。');
