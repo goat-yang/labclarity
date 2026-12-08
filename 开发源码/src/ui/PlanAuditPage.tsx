@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useState, useRef } from "react";
 import {
   EMPTY_FACTS,
   AUDIT_EXAMPLE,
@@ -9,7 +9,13 @@ import {
   type Answer,
 } from "../domain/plan-audit";
 import { AUDIT_SEED_KEY } from "../domain/demo-cases";
-import { loadModelSettings, requestAudit, requestPdf, requestPlanModel, requestPrefill } from "../server/client";
+import {
+  loadModelSettings,
+  requestAudit,
+  requestPdf,
+  requestPlanModel,
+  requestPrefill,
+} from "../server/client";
 import { ModelKeyBox } from "./ModelKeyBox";
 import { exportReport } from "../domain/export-report";
 import { Icon } from "./Icon";
@@ -59,7 +65,22 @@ export function PlanAuditPage() {
         return EMPTY;
       }
     }),
-    [message, setMessage] = useState(""), [focusField,setFocusField]=useState("");
+    [message, setMessage] = useState(""),
+    [focusField, setFocusField] = useState("");
+  const requestEpoch = useRef(0);
+  const [pending, setPending] = useState("");
+  const [pdfSource, setPdfSource] = useState<{
+    name: string;
+    pages?: number;
+    truncated: boolean;
+  } | null>(null);
+  const offline = typeof location !== "undefined" && location.protocol === "file:";
+  useEffect(
+    () => () => {
+      requestEpoch.current++;
+    },
+    [],
+  );
   useEffect(() => {
     const seed = sessionStorage.getItem(AUDIT_SEED_KEY);
     if (!seed) return;
@@ -76,8 +97,22 @@ export function PlanAuditPage() {
     document.getElementById("audit-heading")?.focus({ preventScroll: true });
     window.scrollTo(0, 0);
   }, [state.stage]);
-  useEffect(()=>{if(state.stage===1&&focusField){const el=document.getElementById("audit-field-"+focusField);el?.scrollIntoView({block:"center"});el?.focus({preventScroll:true});setFocusField("")}},[state.stage,focusField]);
-  const patch = (v: Partial<AuditState>) => setState((p) => ({ ...p, ...v }));
+  useEffect(() => {
+    if (state.stage === 1 && focusField) {
+      const el = document.getElementById("audit-field-" + focusField);
+      el?.scrollIntoView({ block: "center" });
+      el?.focus({ preventScroll: true });
+      setFocusField("");
+    }
+  }, [state.stage, focusField]);
+  const patch = (v: Partial<AuditState>) => {
+    if ("text" in v) {
+      requestEpoch.current++;
+      setPending("");
+      setPdfSource(null);
+    }
+    setState((p) => ({ ...p, ...v }));
+  };
   const fact = <K extends keyof AuditFacts>(key: K, value: AuditFacts[K]) =>
     patch({ facts: { ...state.facts, [key]: value } });
   const defects = state.report.filter((x) => x.status === "defect"),
@@ -99,7 +134,12 @@ export function PlanAuditPage() {
     }
   }
   async function run() {
+    if (pending) return;
+    const epoch = ++requestEpoch.current;
+    setPending("正在根据已确认的信息执行自检");
     const report = await requestAudit(state.facts);
+    if (epoch !== requestEpoch.current) return;
+    setPending("");
     patch({ stage: 2, previous: state.report, report });
     setMessage("自检已更新；报告依据本次确认信息生成");
   }
@@ -111,7 +151,7 @@ export function PlanAuditPage() {
     <label>
       {title}
       <select
-        id={"audit-field-"+key}
+        id={"audit-field-" + key}
         value={state.facts[key]}
         onChange={(e) => fact(key, e.target.value as Answer)}
       >
@@ -132,7 +172,7 @@ export function PlanAuditPage() {
     <label>
       {title}
       <input
-        id={"audit-field-"+key}
+        id={"audit-field-" + key}
         value={state.facts[key]}
         inputMode="numeric"
         pattern="[1-9][0-9]*"
@@ -160,7 +200,7 @@ export function PlanAuditPage() {
           <button
             key={s}
             className={i === state.stage ? "current" : ""}
-            disabled={i > state.stage}
+            disabled={i > state.stage || Boolean(pending)}
             onClick={() => patch({ stage: i })}
             aria-current={i === state.stage ? "step" : undefined}
           >
@@ -170,15 +210,39 @@ export function PlanAuditPage() {
         ))}
       </nav>
       {state.stage === 0 && (
+        <div className="audit-start-guide" aria-label="开始前了解操作顺序">
+          <div><span>01</span><b>导入实验方案</b><p>粘贴原文，或选择带文字层的 PDF。</p></div>
+          <div><span>02</span><b>逐项核对设计</b><p>检查原文摘句，保留尚不明确的信息。</p></div>
+          <div><span>03</span><b>带着建议再检查</b><p>定位缺口、修改方案、导出讨论稿。</p></div>
+        </div>
+      )}
+      <div className="audit-feedback" role="status" aria-live="polite" aria-atomic="true">
+        {pending || message || "从示例开始，或直接输入你的实验方案。"}
+        {pending && (
+          <button type="button" className="text-button" onClick={() => {
+            requestEpoch.current++;
+            setPending("");
+            setMessage("已停止等待，后续返回结果不会写入当前方案。已发送的请求仍可能由服务端继续处理。");
+          }}>停止等待</button>
+        )}
+      </div>
+      {state.stage === 0 && (
         <section className="panel">
           <h2>从一份实际方案开始</h2>
           <p className="subtext">
-            可以粘贴文字，也可以上传带文字层的 PDF。规则预填不调用模型。模型只保留能在原文里对上的摘句，对不上的保持待确认。
+            可以粘贴文字，也可以上传带文字层的
+            PDF。规则预填不调用模型。模型只保留能在原文里对上的摘句，对不上的保持待确认。
           </p>
           <form
+            aria-busy={Boolean(pending)}
             onSubmit={(e) => {
               e.preventDefault();
+              if (pending) return;
+              const epoch = ++requestEpoch.current;
+              setPending("正在按规则提取方案信息");
               void requestPrefill(state.text).then((detail) => {
+                if (epoch !== requestEpoch.current) return;
+                setPending("");
                 patch({ facts: detail.facts, quotes: detail.quotes, stage: 1 });
                 setMessage("预填完成，请逐项核对；未识别内容保持待确认");
               });
@@ -187,6 +251,7 @@ export function PlanAuditPage() {
             <label htmlFor="audit-text">实验方案原文（必填）</label>
             <textarea
               id="audit-text"
+              aria-describedby="audit-text-help"
               required
               minLength={10}
               maxLength={12000}
@@ -196,10 +261,21 @@ export function PlanAuditPage() {
               placeholder="粘贴实验分组、样本数量、干预、检测步骤和拟得结论。至少 10 个字。"
             />
             <div className="input-meta">
-              <span>仅保存在当前浏览器</span>
+              <span>草稿自动保存在当前浏览器</span>
               <span>{state.text.length} / 12000</span>
             </div>
-            <ModelKeyBox />
+            <p className="subtext" id="audit-text-help">
+              至少 10 个字。PDF 限 8 MB、40 页；原文最多 12000 字，不支持扫描件 OCR。{" "}
+              {offline
+                ? "当前为单文件规则模式。PDF 和模型功能需要在本机服务版中打开；粘贴文字自检不受影响。"
+                : "PDF 文字提取在本机完成。点击用模型读取后，原文才会发给配置的模型接口。"}
+            </p>
+            {pdfSource && (
+              <div className={"audit-pdf-source" + (pdfSource.truncated ? " truncated" : "")}>
+                <Icon name="file" size={22} />
+                <div><b>{pdfSource.name}</b><p>{pdfSource.pages ? `${pdfSource.pages} 页 · ` : ""}已导入 {state.text.length} 字{pdfSource.truncated ? " · 内容已截断，请核对遗漏页面后再检查" : " · 保留页码标记，方便回查原文"}</p></div>
+              </div>
+            )}
             <div className="bottom-actions">
               <input
                 id="audit-pdf"
@@ -210,13 +286,19 @@ export function PlanAuditPage() {
                   const file = event.target.files?.[0];
                   event.target.value = "";
                   if (!file) return;
+                  if (pending) return;
                   setMessage("正在提取 PDF 文字");
+                  setPending("正在提取 PDF 文字，请保留当前页面");
+                  const epoch = ++requestEpoch.current;
                   void requestPdf(file).then((result) => {
+                    if (epoch !== requestEpoch.current) return;
+                    setPending("");
                     if (!result.ok) {
                       setMessage(result.error);
                       return;
                     }
                     patch({ text: result.text });
+                    setPdfSource({ name: file.name, pages: result.pages, truncated: result.truncated });
                     setMessage(
                       result.truncated
                         ? "PDF 文字较长，已保留前 12000 字。请再核对后继续。"
@@ -228,6 +310,8 @@ export function PlanAuditPage() {
               <button
                 type="button"
                 className="button white"
+                disabled={offline || Boolean(pending)}
+                title={offline ? "请通过本机服务版使用 PDF 上传" : "选择带文字层的 PDF"}
                 onClick={() => document.getElementById("audit-pdf")?.click()}
               >
                 上传 PDF
@@ -235,6 +319,7 @@ export function PlanAuditPage() {
               <button
                 type="button"
                 className="button white"
+                disabled={Boolean(pending)}
                 onClick={() => {
                   patch({ text: AUDIT_EXAMPLE });
                   setMessage("已填入五只小鼠示例，可修改后继续");
@@ -245,25 +330,56 @@ export function PlanAuditPage() {
               <button
                 type="button"
                 className="button white"
+                disabled={offline || Boolean(pending)}
+                title={offline ? "请通过本机服务版使用模型接口" : "先在可选配置中填写接口"}
                 onClick={() => {
+                  if (state.text.trim().length < 10) {
+                    setMessage("方案原文至少需要 10 个字");
+                    return;
+                  }
+                  if (
+                    !window.confirm(
+                      "将把当前方案原文经本机服务发送给所配置的模型接口。确认你有权发送这些内容后继续？",
+                    )
+                  )
+                    return;
+                  const epoch = ++requestEpoch.current;
+                  setPending("正在用模型读取原文，未确认的信息不会自动视为通过");
                   setMessage("正在用模型读取原文");
-                  void requestPlanModel(state.text, loadModelSettings()).then((result) => {
-                    if ("facts" in result && result.facts && result.quotes) {
-                      patch({ facts: result.facts, quotes: result.quotes, stage: 1 });
-                      setMessage(result.note);
-                      return;
-                    }
-                    setMessage("error" in result ? result.error : "模型没有返回可用结果");
-                  });
+                  void requestPlanModel(state.text, loadModelSettings()).then(
+                    (result) => {
+                      if (epoch !== requestEpoch.current) return;
+                      setPending("");
+                      if ("facts" in result && result.facts && result.quotes) {
+                        patch({
+                          facts: result.facts,
+                          quotes: result.quotes,
+                          stage: 1,
+                        });
+                        setMessage(result.note);
+                        return;
+                      }
+                      setMessage(
+                        "error" in result
+                          ? result.error
+                          : "模型没有返回可用结果",
+                      );
+                    },
+                  );
                 }}
               >
                 用模型读取
               </button>
-              <button className="button primary" type="submit">
-                提取并核对信息
+              <button className="button primary" type="submit" disabled={Boolean(pending)}>
+                按规则提取，核对信息
               </button>
             </div>
           </form>
+          <details className="audit-model-options">
+            <summary>可选：配置模型辅助读取</summary>
+            <p className="subtext">规则自检可直接使用。需要模型时再展开填写接口。</p>
+            <ModelKeyBox />
+          </details>
           <div className="notice">
             <Icon name="help" size={18} />
             只检查已确认的信息。没有足够统计依据时，输出“待确认”，不直接判定动物数够不够。
@@ -286,7 +402,7 @@ export function PlanAuditPage() {
               <summary>查看原始方案</summary>
               <p>{state.text}</p>
             </details>
-            <fieldset>
+            <fieldset disabled={Boolean(pending)}>
               <legend>实验体系与样本分配</legend>
               <div className="audit-fields">
                 <label>
@@ -311,7 +427,10 @@ export function PlanAuditPage() {
                     id="audit-field-allocation"
                     value={state.facts.allocation}
                     onChange={(e) =>
-                      fact("allocation", e.target.value as AuditFacts["allocation"])
+                      fact(
+                        "allocation",
+                        e.target.value as AuditFacts["allocation"],
+                      )
                     }
                   >
                     <option value="unknown">待确认</option>
@@ -335,7 +454,9 @@ export function PlanAuditPage() {
                   <select
                     id="audit-field-sex"
                     value={state.facts.sex}
-                    onChange={(e) => fact("sex", e.target.value as AuditFacts["sex"])}
+                    onChange={(e) =>
+                      fact("sex", e.target.value as AuditFacts["sex"])
+                    }
                   >
                     <option value="unknown">待确认 / 未说明</option>
                     <option value="male">雄性</option>
@@ -359,7 +480,8 @@ export function PlanAuditPage() {
                 <label>
                   独立实验单位
                   <input
-                    id="audit-field-unit" value={state.facts.unit}
+                    id="audit-field-unit"
+                    value={state.facts.unit}
                     maxLength={120}
                     onChange={(e) => fact("unit", e.target.value)}
                     placeholder="例如：单只动物、笼、独立细胞培养批次"
@@ -381,13 +503,14 @@ export function PlanAuditPage() {
                 <textarea
                   rows={3}
                   maxLength={2500}
-                  id="audit-field-basis" value={state.facts.basis}
+                  id="audit-field-basis"
+                  value={state.facts.basis}
                   onChange={(e) => fact("basis", e.target.value)}
                   placeholder="说明功效分析、预实验或其他决定依据及理由。输入了文字也不等于参数已被核验。"
                 />
               </label>
             </fieldset>
-            <fieldset>
+            <fieldset disabled={Boolean(pending)}>
               <legend>对照、时序与干预有效性</legend>
               <div className="audit-fields">
                 {yn(
@@ -422,14 +545,15 @@ export function PlanAuditPage() {
                 )}
               </div>
             </fieldset>
-            <fieldset>
+            <fieldset disabled={Boolean(pending)}>
               <legend>实际测量与拟得结论</legend>
               <div className="audit-fields">
                 {(["readout", "claim"] as const).map((k, i) => (
                   <label key={k}>
                     {i ? "拟声称的结论层级" : "当前直接检测的最高相关层级"}
                     <select
-                      id={"audit-field-"+k} value={state.facts[k]}
+                      id={"audit-field-" + k}
+                      value={state.facts[k]}
                       onChange={(e) =>
                         fact(k, e.target.value as AuditFacts[typeof k])
                       }
@@ -451,11 +575,12 @@ export function PlanAuditPage() {
               <button
                 type="button"
                 className="button white"
+                disabled={Boolean(pending)}
                 onClick={() => patch({ stage: 0 })}
               >
                 返回原文
               </button>
-              <button className="button primary" type="submit">
+              <button className="button primary" type="submit" disabled={Boolean(pending)}>
                 确认信息，执行自检
               </button>
             </div>
@@ -555,10 +680,24 @@ export function PlanAuditPage() {
                     </div>
                     <button
                       className="text-button"
-                      aria-label={"回到信息核对："+r.name}
+                      aria-label={"回到信息核对：" + r.name}
                       onClick={() => {
                         patch({ stage: 1 });
-                        setFocusField(({C1:"control",C2:"total",C3:"basis",C4:"unit",C5:"timing",C6:"efficiency",C7:"claim",C8:"random",C9:"sex"} as Record<string,string>)[r.id]);
+                        setFocusField(
+                          (
+                            {
+                              C1: "control",
+                              C2: "total",
+                              C3: "basis",
+                              C4: "unit",
+                              C5: "timing",
+                              C6: "efficiency",
+                              C7: "claim",
+                              C8: "random",
+                              C9: "sex",
+                            } as Record<string, string>
+                          )[r.id],
+                        );
                         setMessage("已定位到对应字段，修改后请再次自检");
                       }}
                     >
@@ -628,9 +767,6 @@ export function PlanAuditPage() {
           NC3Rs EDA 分组与样本量说明
         </a>
       </section>
-      <div className="audit-message" role="status">
-        {message}
-      </div>
     </div>
   );
 }

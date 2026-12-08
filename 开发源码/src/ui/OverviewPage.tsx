@@ -385,7 +385,7 @@ export function OverviewPage({
       <footer className="overview-footer">
         <Icon name="shield" size={17} />
         <span>展示范围：7 个案例 / 6 条规则 / 3 种证据状态</span>
-        <span>真实文献检索与模型解析尚未接入</span>
+        <span>未接入真实文献检索 · 可选模型读取请使用本机服务版</span>
       </footer>
     </div>
   );

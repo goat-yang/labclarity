@@ -1,14 +1,16 @@
 {
   "name": "labclarity",
   "private": true,
-  "version": "2.0.0",
+  "version": "2.5.0-experimental",
   "type": "module",
   "scripts": {
     "dev": "vite",
-    "build": "tsc --noEmit && vite build && node scripts/pack-offline.mjs && node scripts/check-offline.mjs",
+    "build": "tsc --noEmit && vite build && node scripts/pack-offline.mjs && node scripts/check-offline.mjs && esbuild src/server/standalone.ts --bundle --platform=node --format=esm --packages=external --outfile=server-dist/standalone.mjs && esbuild src/server/pdf-worker.ts --bundle --platform=node --format=esm --packages=external --outfile=server-dist/pdf-worker.mjs",
     "test": "vitest run",
     "preview": "vite preview",
-    "check:offline": "node scripts/check-offline.mjs"
+    "check:offline": "node scripts/check-offline.mjs",
+    "start": "node server-dist/standalone.mjs",
+    "test:smoke": "node scripts/smoke.mjs"
   },
   "dependencies": {
     "docx": "^9.16.0",
@@ -22,6 +24,7 @@
     "@types/react": "^18.3.18",
     "@types/react-dom": "^18.3.5",
     "@vitejs/plugin-react": "^4.3.4",
+    "esbuild": "^0.25.12",
     "typescript": "^5.7.3",
     "vite": "^6.0.7",
     "vitest": "^5.1.1"

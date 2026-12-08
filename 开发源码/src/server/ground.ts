@@ -1,18 +1,8 @@
-import { prefillDetail, type Answer, type AuditFacts } from "../domain/plan-audit";
-
-const COUNT_WORDS: Record<string, string> = {
-  一: "1",
-  二: "2",
-  两: "2",
-  三: "3",
-  四: "4",
-  五: "5",
-  六: "6",
-  七: "7",
-  八: "8",
-  九: "9",
-  十: "10",
-};
+import {
+  prefillDetail,
+  type Answer,
+  type AuditFacts,
+} from "../domain/plan-audit";
 
 const LEVEL_CUES: Record<string, RegExp> = {
   mrna: /mRNA|转录/i,
@@ -47,22 +37,35 @@ function quoteFor(raw: Record<string, unknown>, key: string) {
   return text(quotes?.[key]).slice(0, 240);
 }
 
-function hasCount(quote: string, value: string) {
-  if (quote.includes(value)) return true;
-  return Object.entries(COUNT_WORDS).some(([word, number]) => number === value && quote.includes(word));
+function supportsCount(
+  quote: string,
+  key: "groups" | "total" | "perGroup" | "repeats",
+  value: string,
+) {
+  // A digit anywhere in a quote cannot justify a count for a different field.
+  return prefillDetail(quote).facts[key] === value;
 }
 
-function supportsAnswer(quote: string, value: Answer) {
+function supportsAnswer(quote: string, value: Answer, key:string) {
+  const cues:Record<string,RegExp>={control:/对照|空白|vehicle/i,random:/随机/,blind:/盲/,genetic:/敲除|敲低|siRNA|shRNA/i,efficiency:/效率|敲除验证|敲低验证/,timing:/(干预|处理|转染|给药).*?(检测|取样|测量)|(检测|取样|测量).*?(干预|处理|转染|给药)/};
+  if(!cues[key]?.test(quote)) return false;
   const negative = /未|没有|无|并不|不是/.test(quote);
   if (value === "no") return negative;
-  if (value === "yes") return !negative && /设置|采用|进行|安排|验证|随机|盲|对照|检测|有/.test(quote);
+  if (value === "yes")
+    return (
+      !negative && /设置|采用|进行|安排|验证|随机|盲|对照|检测|有/.test(quote)
+    );
   return false;
 }
 
 function supportsLevel(quote: string, value: string) {
   const cue = LEVEL_CUES[value];
   if (!cue) return false;
-  if (value === "phenotype" && /读出层级：细胞表型|结论层级：细胞表型/.test(quote) && !/增殖|凋亡|肿瘤|动物/.test(quote)) {
+  if (
+    value === "phenotype" &&
+    /读出层级：细胞表型|结论层级：细胞表型/.test(quote) &&
+    !/增殖|凋亡|肿瘤|动物/.test(quote)
+  ) {
     return false;
   }
   return cue.test(quote);
@@ -89,37 +92,74 @@ export function groundPlan(source: string, model: unknown) {
     take("scope", scope, /小鼠|大鼠|动物|只鼠/.test(quoteFor(raw, "scope")));
   } else if (scope === "cell") {
     const quote = quoteFor(raw, "scope");
-    take("scope", scope, /细胞|培养|转染/.test(quote) && !/^读出层级：细胞表型|结论层级：细胞表型$/.test(quote.trim()));
+    take(
+      "scope",
+      scope,
+      /细胞|培养|转染/.test(quote) &&
+        !/^读出层级：细胞表型|结论层级：细胞表型$/.test(quote.trim()),
+    );
   }
 
   for (const key of ["groups", "total", "perGroup", "repeats"] as const) {
     const value = text(raw[key]).replace(/^0+(?=\d)/, "");
-    take(key, /^\d{1,6}$/.test(value) && Number(value) > 0 ? String(Number(value)) : "", hasCount(quoteFor(raw, key), value));
+    take(
+      key,
+      /^\d{1,6}$/.test(value) && Number(value) > 0 ? String(Number(value)) : "",
+      supportsCount(quoteFor(raw, key), key, value),
+    );
   }
 
   const allocation = text(raw.allocation);
   if (allocation === "unequal") {
-    take("allocation", allocation, /不等额|各组不等|各组数量不同/.test(quoteFor(raw, "allocation")));
+    take(
+      "allocation",
+      allocation,
+      /不等额|各组不等|各组数量不同/.test(quoteFor(raw, "allocation")),
+    );
   } else if (allocation === "equal") {
-    take("allocation", allocation, /等额|每组/.test(quoteFor(raw, "allocation")));
+    take(
+      "allocation",
+      allocation,
+      /等额|每组/.test(quoteFor(raw, "allocation")),
+    );
   }
 
   for (const key of ["groupCounts", "unit", "primary", "basis"] as const) {
     const value = text(raw[key]).slice(0, 200);
-    take(key, value.length >= 2 ? value : "", compact(quoteFor(raw, key)).includes(compact(value)));
+    take(
+      key,
+      value.length >= 2 ? value : "",
+      compact(quoteFor(raw, key)).includes(compact(value)),
+    );
   }
   const age = text(raw.age).slice(0, 40);
-  take("age", age, compact(quoteFor(raw, "age")).includes(compact(age)) && /周/.test(quoteFor(raw, "age")));
+  take(
+    "age",
+    age,
+    compact(quoteFor(raw, "age")).includes(compact(age)) &&
+      /周/.test(quoteFor(raw, "age")),
+  );
 
   const sex = text(raw.sex);
   const sexQuote = quoteFor(raw, "sex");
-  if (sex === "both") take("sex", sex, /雄/.test(sexQuote) && /雌/.test(sexQuote));
-  if (sex === "male") take("sex", sex, /雄/.test(sexQuote) && !/雌/.test(sexQuote));
-  if (sex === "female") take("sex", sex, /雌/.test(sexQuote) && !/雄/.test(sexQuote));
+  if (sex === "both")
+    take("sex", sex, /雄/.test(sexQuote) && /雌/.test(sexQuote));
+  if (sex === "male")
+    take("sex", sex, /雄/.test(sexQuote) && !/雌/.test(sexQuote));
+  if (sex === "female")
+    take("sex", sex, /雌/.test(sexQuote) && !/雄/.test(sexQuote));
 
-  for (const key of ["control", "timing", "genetic", "efficiency", "random", "blind"] as const) {
+  for (const key of [
+    "control",
+    "timing",
+    "genetic",
+    "efficiency",
+    "random",
+    "blind",
+  ] as const) {
     const value = text(raw[key]);
-    if (value === "yes" || value === "no") take(key, value, supportsAnswer(quoteFor(raw, key), value));
+    if (value === "yes" || value === "no")
+      take(key, value, supportsAnswer(quoteFor(raw, key), value, key));
   }
   for (const key of ["readout", "claim"] as const) {
     const value = text(raw[key]);
@@ -158,7 +198,9 @@ export function groundNodes(source: string, model: unknown) {
   return {
     nodes: ordered.slice(0, 8),
     boundary:
-      boundaryNode.length >= 2 && boundaryNode.length <= 40 && sourceText.includes(boundaryNode)
+      boundaryNode.length >= 2 &&
+      boundaryNode.length <= 40 &&
+      sourceText.includes(boundaryNode)
         ? boundaryNode
         : "待确认的实验体系",
   };
